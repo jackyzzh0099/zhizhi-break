@@ -1,0 +1,17 @@
+# .NET build output
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+TestResults/
+
+# Local publish and runtime
+/runtime/
+/artifacts/
+/publish/
+/吱吱小歇.exe
+/PixelMouse.dll
+/PixelMouse.deps.json
+/PixelMouse.runtimeconfig.json
+/ZhizhiBreak-*.zip

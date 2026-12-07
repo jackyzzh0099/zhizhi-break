@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\mouse.ico</ApplicationIcon>
+    <AssemblyName>PixelMouse</AssemblyName>
+    <Product>吱吱小歇</Product>
+    <Version>2.0.0</Version>
+    <!-- WPF and the native tray share the process DPI awareness declared by the manifest. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\mouse.zip;Assets\mouse.ico" />
+  </ItemGroup>
+</Project>

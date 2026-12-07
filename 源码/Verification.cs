@@ -1,0 +1,336 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Point = System.Drawing.Point;
+using Rectangle = System.Drawing.Rectangle;
+
+namespace PixelMouse;
+
+internal static class Verification
+{
+    internal static void Run(Application app,string report)
+    {
+        try
+        {
+            TestRules();
+            TestRoute();
+            TestLiftAndMask();
+            var art = new Artwork();
+            TestScene(art);
+            var settings = new SettingsWindow(new(),art,_ => { },(_, _) => { });
+            settings.Status("下次休息 19:20    ·    下次喝水 19:05");
+            RenderSettings(settings,report + ".png");
+            settings.Close();
+            File.WriteAllText(report,"PASS: local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            app.Shutdown(0);
+        }
+        catch (Exception error)
+        {
+            File.WriteAllText(report,error.ToString());
+            app.Shutdown(1);
+        }
+    }
+
+    private static void TestScene(Artwork art)
+    {
+        Require(art.Get("attention_idle").Hits(77,70),"Front-facing attention frame (closed mouth).");
+        Require(art.Get("attention_talk").Hits(77,70),"Front-facing attention frame (speaking).");
+        Require(art.Get("lift_alert").Hits(77,65) && art.Get("lift_dizzy").Hits(77,65),"Lift and dizzy poses loaded.");
+        Require(!art.Get("attention_idle").Hits(2,2),"Transparent corners do not capture clicks.");
+        var frame = art.Get("attention_idle");
+        var shadowPixels = new byte[frame.Bitmap.PixelWidth*frame.Bitmap.PixelHeight*4];
+        frame.Shadow.CopyPixels(shadowPixels,frame.Bitmap.PixelWidth*4,0);
+        Require(frame.Shadow.IsFrozen && frame.Alpha.SequenceEqual(
+            shadowPixels.Where((_,index) => index%4==3)),"Shadow silhouette retains art alpha.");
+
+        var desktop = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        var origin = new Point(desktop.Left + desktop.Width/2,desktop.Top + desktop.Height/3);
+        var pointer = origin;
+        bool held = false;
+        double current = 0;
+        using var scene = new PetScene(art,key => key == 1 && held,() => current,render:false,pointerPosition:() => pointer);
+        Outcome? completed = null;
+        DateTimeOffset? decidedAt = null;
+        scene.Finished += (_,result,_,time) => { completed = result; decidedAt = time; };
+        void At(double seconds) { current = seconds; scene.Tick(); }
+        void Is(PetScene.Phase phase,bool choices = false)
+        {
+            Require(scene.CurrentPhase == phase,
+                $"At {current:F2}s expected {phase}, got {scene.CurrentPhase}.");
+            Require(scene.HasChoices == choices,$"At {current:F2}s unexpected choice visibility in {phase}.");
+        }
+        void Begin()
+        {
+            current = 0;
+            pointer = origin;
+            held = false;
+            completed = null;
+            decidedAt = null;
+            scene.Start(Reminder.Break,new(),true,false);
+        }
+        void ReachPrompt()
+        {
+            Begin();
+            At(0.91); At(1.30);
+            Is(PetScene.Phase.Prompt,true);
+        }
+        void ReachCarry()
+        {
+            ReachPrompt();
+            At(7.29);
+            Is(PetScene.Phase.Prompt,true);
+            At(7.31); At(7.97);
+            Is(PetScene.Phase.Carry);
+        }
+        void ReachFinalQuestion()
+        {
+            ReachCarry();
+            At(17.96);
+            Is(PetScene.Phase.Carry);
+            At(17.99);
+            Is(PetScene.Phase.AfterRelease);
+            At(19.98);
+            Is(PetScene.Phase.AfterRelease);
+            At(20.01);
+            Is(PetScene.Phase.Ask,true);
+        }
+
+        ReachFinalQuestion();
+        At(26.00);
+        Is(PetScene.Phase.Ask,true);
+        At(26.03);
+        Is(PetScene.Phase.Wave);
+        At(27.71);
+        Is(PetScene.Phase.Leave);
+        At(45);
+        Require(completed==Outcome.Later && decidedAt.HasValue,"No response uses the configured snooze path.");
+
+        ReachFinalQuestion();
+        scene.Choose(Outcome.Later);
+        Is(PetScene.Phase.Wave);
+        scene.Interrupt();
+        Require(completed==Outcome.Later && decidedAt.HasValue,"Final postponement remains a snooze even if the animation is interrupted.");
+
+        ReachCarry();
+        for(int i=0; i<42 && scene.IsCarrying; i++)
+        {
+            current=8.10+i*0.007;
+            scene.OnMouse(new Native.RawMouse { X = (i/6%2 == 0 ? 1 : -1)*175 });
+        }
+        Is(PetScene.Phase.Fall);
+        double throwTime = current;
+        At(throwTime+0.45);
+        Is(PetScene.Phase.Fall);
+        At(throwTime+1.92);
+        Is(PetScene.Phase.Fall);
+        At(throwTime+2.01);
+        Is(PetScene.Phase.Recover);
+        At(throwTime+2.53);
+        Is(PetScene.Phase.Ask,true);
+        var originalQuestion = scene.CurrentLine;
+        scene.PetClicked();
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch && !scene.HasChoices,"Tapping pauses the final question.");
+        double clickTime = current;
+        At(clickTime+4.29);
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"Tap waits briefly.");
+        At(clickTime+4.32);
+        Is(PetScene.Phase.Ask,true);
+        Require(scene.CurrentLine == originalQuestion,"Final question resumes with the same text.");
+
+        Begin();
+        scene.PetClicked();
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"A running pet reacts to a tap.");
+        At(4.32);
+        Is(PetScene.Phase.Run);
+        ReachCarry();
+        scene.PetClicked();
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"Virtual carrying pauses on a tap.");
+        At(12.30);
+        Is(PetScene.Phase.Carry);
+
+        ReachPrompt();
+        var originalPrompt = scene.CurrentLine;
+        held = true;
+        scene.BeginPetPress(pointer);
+        At(1.34);
+        held = false;
+        scene.OnMouse(new Native.RawMouse { Buttons = 2 });
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"A short press without travel is a tap.");
+        At(5.65);
+        Is(PetScene.Phase.Prompt,true);
+        Require(scene.CurrentLine == originalPrompt,"Initial prompt text is kept after a tap.");
+
+        void PickUpAndDrop(bool flick)
+        {
+            held = true;
+            scene.BeginPetPress(pointer);
+            for (int i=0;i<8;i++) At(current+0.035);
+            Require(scene.CurrentInteraction == PetScene.Interaction.Lifted && !scene.HasChoices,"Holding lifts the pet and pauses the choices.");
+            if (flick)
+            {
+                pointer.X += Math.Min(160,desktop.Width/6);
+                At(current+0.025);
+            }
+            held = false;
+            scene.OnMouse(new Native.RawMouse { Buttons = 2 });
+            Require(scene.CurrentInteraction == PetScene.Interaction.Dropping,"Release begins the drop.");
+            for (int i=0;i<120 && scene.CurrentInteraction == PetScene.Interaction.Dropping;i++) At(current+0.025);
+            Require(scene.CurrentInteraction == PetScene.Interaction.Landed,"Drop settles on the desktop.");
+            At(current+1.51);
+            Require(scene.CurrentInteraction == PetScene.Interaction.Recovering,"Pet gets up after settling.");
+            At(current+0.51);
+        }
+        PickUpAndDrop(true);
+        Is(PetScene.Phase.Prompt,true);
+        Require(scene.CurrentLine == originalPrompt,"Dragging resumes the same prompt.");
+
+        scene.Choose(Outcome.Later);
+        Is(PetScene.Phase.Wave);
+        PickUpAndDrop(false);
+        Is(PetScene.Phase.Leave);
+        At(current+25);
+        Require(completed == Outcome.Later,"A finished reminder still leaves and preserves its snooze decision.");
+    }
+
+    private static void TestLiftAndMask()
+    {
+        var screen = new Rectangle(-1472,0,1472,1050);
+        var center = new Point(-730,350);
+        var tiny = CursorVeil.Bounds(center,screen,1.5);
+        Require(tiny.Width == 66 && tiny.Height == 66 && tiny.Contains(center), "Cursor mask only covers 44 DIPs.");
+        var corner = new Point(screen.Left,screen.Top);
+        var edge = CursorVeil.Bounds(corner,screen,2);
+        Require(screen.Contains(edge) && edge.Contains(corner) && !edge.Contains(center), "Mask cannot cover the desktop interior from an edge.");
+
+        var motion = new LiftMotion();
+        motion.Begin(center,screen,1);
+        motion.Follow(new Point(center.X+120,center.Y),0.03);
+        Require(motion.Angle > 0,"Rightward pointer movement swings the body left.");
+        motion.Follow(new Point(center.X-120,center.Y),0.045);
+        Require(motion.Angle < 0,"Leftward pointer movement swings the body right.");
+        double releasedX = motion.X;
+        motion.Release();
+        motion.Fall(0.03);
+        Require(motion.X < releasedX,"Momentum carries the released pet in the prior direction.");
+        bool landed = false;
+        for (int i=0;i<120;i++)
+        {
+            landed = motion.Fall(0.025);
+            Require(motion.X > screen.Left && motion.X < screen.Right && motion.Feet < screen.Bottom,
+                "Flight and rebounds stay inside the original screen.");
+            if (landed) break;
+        }
+        Require(landed,"A moving release lands.");
+        motion.Begin(center,screen,1);
+        motion.Release();
+        for (int i=0;i<120;i++)
+        {
+            landed = motion.Fall(0.025);
+            Require(motion.X == center.X,"A stationary release drops vertically.");
+            if (landed) break;
+        }
+        Require(landed,"A stationary release lands.");
+    }
+
+    private static void TestRoute()
+    {
+        var route = new CarryRoute(new Random(7236));
+        var screen = new System.Drawing.Rectangle(-1920,-72,1920,1080);
+        var bounds = CarryRoute.SafeArea(screen,1.5,true);
+        double centerX = (bounds.Left+bounds.Right)/2.0;
+        double centerY = (bounds.Top+bounds.Bottom)/2.0;
+        bool left = false, right = false, down = false;
+        bool lastWasUp = false;
+        for (int attempt=0; attempt<30; attempt++)
+        {
+            double startY = bounds.Bottom;
+            route.Begin(centerX,startY,bounds,0);
+            var (x,y) = route.Step(centerX,startY,0.05,0.05,96,bounds);
+            bool up = y < startY-0.5;
+            Require(!up || !lastWasUp,"Consecutive routes near the bottom alternate away from upward starts when feasible.");
+            lastWasUp = up;
+            left |= x<centerX-0.5;
+            right |= x>centerX+0.5;
+        }
+        for (int attempt=0; attempt<24; attempt++)
+        {
+            route.Begin(centerX,centerY,bounds,0);
+            var (x,y) = route.Step(centerX,centerY,0.05,0.05,96,bounds);
+            down |= y>centerY+0.5;
+            for(int tick=2; tick<230; tick++)
+            {
+                (x,y) = route.Step(x,y,0.05,tick*0.05,96,bounds,tick%17 - 8,8);
+                Require(x>=bounds.Left && x<=bounds.Right && y>=bounds.Top && y<=bounds.Bottom,
+                    "Carry position stays inside the active screen inset.");
+            }
+        }
+        Require(left && right && down,"Left, right and downward carry starts are reachable.");
+    }
+
+    private static void TestRules()
+    {
+        var now = new DateTimeOffset(2026,12,7,10,0,0,TimeSpan.FromHours(8));
+        var config = new Preferences { BreakMinutes = 60, WaterMinutes = 45 };
+        var schedule = new ReminderSchedule();
+        schedule.Apply(config,null,now);
+        Require(schedule.Next(now.AddMinutes(44)) is null,"No premature reminders.");
+        Require(schedule.Next(now.AddMinutes(45)) == Reminder.Water,"Independent water schedule.");
+        schedule.Finish(Reminder.Water,10,now.AddMinutes(45).AddSeconds(8),now.AddMinutes(45));
+        Require(schedule.Due(Reminder.Water) == now.AddMinutes(55),"Snooze starts when the choice is made, even if the exit animation finishes later.");
+        schedule.Pause(now.AddMinutes(48));
+        Require(schedule.Next(now.AddMinutes(70)) is null,"Paused alerts.");
+        Require(StartupRegistration.ForExecutable(@"C:\Portable Apps\吱吱小歇.exe") ==
+            "\"C:\\Portable Apps\\吱吱小歇.exe\" --tray","Quoted current-user startup command.");
+
+        var shake = new StrongShake();
+        for (int i=0; i<24; i++)
+            Require(!shake.Add((i/6 % 2 == 0 ? 1 : -1)*19,0,i*0.01,1920),"Mild shaking keeps the carry active.");
+        shake.Reset();
+        bool released = false;
+        for (int i=0; i<30; i++)
+            released |= shake.Add(1,(i/6 % 2 == 0 ? 1 : -1)*30,i*0.01,1920);
+        Require(released,"Forceful reversals release the pointer.");
+        var dialogue = new Dialogue();
+        var lines = Enumerable.Range(0,17).Select(_ => dialogue.First(Reminder.Break,60))
+            .Concat(Enumerable.Range(0,17).Select(_ => dialogue.First(Reminder.Water,45)))
+            .Concat(Enumerable.Range(0,16).Select(_ => dialogue.Urge(Reminder.Break)))
+            .Concat(Enumerable.Range(0,16).Select(_ => dialogue.Question(Reminder.Water)))
+            .Concat(Enumerable.Range(0,16).Select(_ => dialogue.Farewell(Reminder.Break)))
+            .Concat(Enumerable.Range(0,18).Select(_ => dialogue.PettedLine())).ToArray();
+        Require(lines.Distinct().Count() == 100 && dialogue.PettedLine() != lines[^1],
+            "100 distinct lines; decks shuffle without repeats.");
+        var liftLines = Enumerable.Range(0,7).Select(_ => dialogue.LiftLine(false))
+            .Concat(Enumerable.Range(0,7).Select(_ => dialogue.LiftLine(true)))
+            .Concat(Enumerable.Range(0,5).Select(_ => dialogue.LandedLine())).ToArray();
+        Require(liftLines.Distinct().Count() == 19,"Lift, dizzy and landing lines vary without repeats.");
+    }
+
+    private static void RenderSettings(Window settings,string path)
+    {
+        var content = (FrameworkElement)settings.Content;
+        var bounds = new System.Windows.Size(514,614);
+        content.Measure(bounds);
+        content.Arrange(new Rect(bounds));
+        content.UpdateLayout();
+        var image = new DrawingVisual();
+        using (var painter = image.RenderOpen())
+        {
+            painter.DrawRectangle(settings.Background,null,new Rect(bounds));
+            painter.DrawRectangle(new VisualBrush(content),null,new Rect(bounds));
+        }
+        var bitmap = new RenderTargetBitmap((int)bounds.Width,(int)bounds.Height,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(image);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
+    }
+
+    private static void Require(bool value,string description)
+    {
+        if (!value) throw new InvalidOperationException(description);
+    }
+}
