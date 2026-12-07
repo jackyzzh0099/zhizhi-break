@@ -2,7 +2,7 @@
 
 吱吱是一只常驻 Windows 系统托盘的蓝色像素小鼠。到了休息或喝水时间，它会从屏幕边缘跑到鼠标附近，提醒你起身走走，或给自己倒杯水。
 
-**[下载 v2.0 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/v2.0/ZhizhiBreak-v2.0-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/v2.0)
+**[下载 v2.0 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v2.0/ZhizhiBreak-v2.0-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v2.0)
 
 ## 下载与启动
 
