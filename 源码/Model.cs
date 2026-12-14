@@ -228,59 +228,36 @@ internal sealed class Artwork
         }
     }
 
-    // Frames are built once. The paws stay anchored to the monitor while the
-    // head leans out, looks around and draws back before the first step.
+    // One smooth peek. Keep the source pixel grid intact and crop above the forepaws.
+    internal const int PeekFrames = 18;
+    internal const double PeekDuration = PeekFrames / 24.0;
     private readonly Dictionary<int,Frame> peeks = new();
     internal Frame Peek(double seconds)
     {
-        int step = Math.Clamp((int)(seconds*24),0,29);
+        int step = Math.Clamp((int)(seconds*24),0,PeekFrames-1);
         if (peeks.TryGetValue(step,out var cached)) return cached;
         const int size=148;
         byte[] pixels = new byte[size*size*4], alpha = new byte[size*size];
-        int center = step switch
+        // Ease out for eight frames, pause briefly, then tuck back into the first stride.
+        double progress = Math.Min(1,step/8.0);
+        double retreat = Math.Max(0,(step-12)/5.0);
+        int center = (int)Math.Round(10 + 60*progress*(2-progress) - 34*retreat*retreat);
+        int rise = (int)Math.Round(4*(1-progress)+3*retreat);
+        var head = new FormatConvertedBitmap(Get("attention_idle").Bitmap,PixelFormats.Bgra32,null,0);
+        int left = 50+77-center;
+        int width = 119-left;
+        if (width>0)
         {
-            < 5 => 0, < 13 => (int)(68*(1-Math.Pow((13-step)/9.0,2))),
-            < 20 => 68, < 25 => 71, _ => 71-(step-24)*7
-        };
-        int tilt = step < 18 ? 1 : -1;
-        int rise = step < 14 ? 4 : step < 21 ? 0 : 3;
-        var head = Get("attention_idle").Bitmap;
-        var source = new byte[pixels.Length];
-        new FormatConvertedBitmap(head,PixelFormats.Bgra32,null,0).CopyPixels(source,size*4,0);
-        for(int y=29;y<91;y++)
-        for(int x=34;x<119;x++)
-        {
-            int dx=x-77, dy=y-62;
-            int u=center+dx-tilt*dy/8, v=y+rise+tilt*dx/8;
-            if(u<50 || step<5 || (y>85 && Math.Abs(dx)>13))continue;
-            Buffer.BlockCopy(source,4*(y*size+x),pixels,4*(v*size+u),4);
-        }
-        string[] paw = ["..####....","####pp##..","ppppppph#.","ppphppppp#","ppppppppp#","ppp#pp#pp#","ppp#pp#p#.","########.."];
-        void Grip(int y,int progress)
-        {
-            for(int row=0;row<paw.Length;row++)
-            for(int col=0;col<paw[row].Length;col++)
+            head.CopyPixels(new System.Windows.Int32Rect(left,29,width,61),pixels,size*4,4*((29+rise)*size+50));
+            // Close the small gap where the chin meets the body in the standing sprite.
+            for(int y=89;y<=91;y++)
+            for(int x=-10;x<=10;x++)
             {
-                char c=paw[row][col];
-                if(c=='.') continue;
-                for(int i=0;i<2;i++)
-                for(int j=0;j<2;j++)
-                {
-                    int x=50+col*2+i-Math.Max(0,3-progress)*5;
-                    if(x<50)continue;
-                    int k=4*((y+2*row+j)*size+x);
-                    (byte r,byte g,byte b)=c switch
-                    {
-                        '#' => ((byte)52,(byte)49,(byte)67),
-                        'h' => ((byte)255,(byte)233,(byte)239),
-                        _ => ((byte)241,(byte)192,(byte)207)
-                    };
-                    pixels[k]=b;pixels[k+1]=g;pixels[k+2]=r;pixels[k+3]=255;
-                }
+                if(center+x<50) continue;
+                int k=4*((y+rise)*size+center+x);
+                pixels[k]=67; pixels[k+1]=49; pixels[k+2]=52; pixels[k+3]=255;
             }
         }
-        Grip(86,step);
-        Grip(25,step-3);
         BitmapSource Freeze()
         {
             var b=BitmapSource.Create(size,size,96,96,PixelFormats.Bgra32,null,pixels,size*4);

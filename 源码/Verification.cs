@@ -27,7 +27,7 @@ internal static class Verification
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, edge peek and walk, 5s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -68,7 +68,7 @@ internal static class Verification
         }
         void Begin()
         {
-            current = full == null ? -1.25 : 0;
+            current = full == null ? -Artwork.PeekDuration : 0;
             pointer = origin;
             held = false;
             completed = null;
@@ -228,7 +228,7 @@ internal static class Verification
         Require(scene.CurrentInteraction == PetScene.Interaction.None,"Corner ignores taps and drags.");
         At(current+1.5);
         Require(scene.CurrentLine==null,"Walk in before caption.");
-        At(current+0.86);
+        At(current+0.36);
         At(current+4.99);
         Require(scene.Active && scene.CurrentLine!=null,"Five full seconds after walking.");
         At(current+0.02);
@@ -237,9 +237,18 @@ internal static class Verification
         Require(!scene.Active && completed==Outcome.Later,"Corner snoozes after leaving.");
         Begin();
         Is(PetScene.Phase.Corner);
-        At(2.36); At(7.37); At(8.5);
+        At(1.86); At(6.87); At(8.0);
         Require(!scene.Active,"Full-screen start timed out.");
-        Require(art.Peek(0.1).Alpha.Count(a=>a>0) < art.Peek(0.75).Alpha.Count(a=>a>0),"Paws precede the head.");
+        var sizes = Enumerable.Range(0,Artwork.PeekFrames).Select(i =>
+        {
+            var peek = art.Peek(i/24.0);
+            Require(!peek.Alpha.Where((a,k) => k/148 < 29 || k/148 > 95).Any(a => a>0),
+                "No separate paws above or below the head.");
+            return peek.Alpha.Count(a => a>0);
+        }).ToArray();
+        Require(sizes[0]<sizes[8] && sizes[^1]<sizes[8] &&
+            sizes.Take(9).SequenceEqual(sizes.Take(9).Order()) &&
+            sizes.Skip(8).SequenceEqual(sizes.Skip(8).OrderDescending()),"One peek only.");
     }
 
     private static void TestOverlays(Application app,Artwork art)
@@ -251,7 +260,7 @@ internal static class Verification
         int[] Styles() => app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
             .Select(w => Native.GetWindowLong(new System.Windows.Interop.WindowInteropHelper(w).Handle,-20)).ToArray();
         scene.Start(Reminder.Water,new(),true,true);
-        now=2.4; scene.Tick();
+        now=1.86; scene.Tick();
         var passive = Styles();
         const int topmostNoActivate = 0x08000008;
         Require(passive.Length==3 && passive.All(s => (s & (topmostNoActivate|32))==(topmostNoActivate|32)),
@@ -261,7 +270,7 @@ internal static class Verification
         Require(Styles().Length==0,"Corner windows hidden after timeout.");
         full = null;
         scene.Start(Reminder.Water,new(),true,false);
-        now += 1.26; scene.Tick();
+        now += Artwork.PeekDuration+0.01; scene.Tick();
         now += 0.93;
         scene.Tick();
         now += 0.40;

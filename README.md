@@ -4,11 +4,11 @@
 
 吱吱是一只常驻 Windows 系统托盘的蓝色像素小鼠。到了休息或喝水时间，它会从屏幕边缘跑到鼠标附近，提醒你起身走走，或给自己倒杯水。
 
-**[下载 v3.0 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.0/ZhizhiBreak-v3.0-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.0)
+**[下载 v3.1 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.1/ZhizhiBreak-v3.1-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.1)
 
-## v3.0 更新
+## v3.1 更新
 
-- 每次提醒，吱吱都会先用两只小爪子扒住屏幕边缘，探头看看，再跑到指针旁。
+- 吱吱从屏幕边缘轻轻探一次头，停一下，再跑向鼠标。整个探头动作只用 0.75 秒，普通和全屏提醒都去掉了扒边的爪子。
 - 浏览器最大化时保持普通提醒。视频或游戏全屏时，吱吱从右侧探头，走到右下角，气泡完整显示 5 秒后再走出去。提醒不接收点击，不移动指针，也不弹按钮。之后按「稍后提醒」的间隔再来。
 - 松手位置在屏幕底部四分之一内，动作轻缓时，吱吱会屈膝、轻弹一下再站稳。放得特别轻时还会说一句感谢。高处松手或快速甩出仍会摔倒。
 - 每组台词独立抽取，用完一轮再重复。抽取进度保存在 `%LOCALAPPDATA%\PixelMouse\dialogue.json`，重启后继续。删除此文件可重置台词进度。

@@ -12,7 +12,7 @@ internal sealed class PetScene : IDisposable
 {
     internal enum Phase { Peek, Corner, Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
     internal enum Interaction { None, Pressed, Touch, Lifted, Dropping, Settling, Landed, Recovering }
-    private const double PeekSeconds = 1.25, WalkSeconds = 1.1, CornerSeconds = 5;
+    private const double PeekSeconds = Artwork.PeekDuration, WalkSeconds = 1.1, CornerSeconds = 5;
     private bool cornerSpeaking;
     private const double ResponseWindow = 6;
     private const double CarrySeconds = 10;
