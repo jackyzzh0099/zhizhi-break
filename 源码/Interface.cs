@@ -253,6 +253,8 @@ internal sealed class DeskVisuals : IDisposable
     };
     private readonly ScaleTransform mirror = new(1,1);
     private readonly RotateTransform rotation = new();
+    private readonly Grid petHost = new(), shadowHost = new();
+    private readonly RectangleGeometry petClip = new(), shadowClip = new();
     private readonly Overlay shadow;
     private readonly Overlay pet;
     private readonly Overlay bubble;
@@ -274,8 +276,12 @@ internal sealed class DeskVisuals : IDisposable
         transforms.Children.Add(rotation);
         sprite.RenderTransform = transforms;
         shadowSprite.RenderTransform = transforms;
-        shadow = new Overlay(148,148,shadowSprite,true);
-        pet = new Overlay(148,148,sprite,false,petClick);
+        petHost.Children.Add(sprite);
+        shadowHost.Children.Add(shadowSprite);
+        petHost.Clip = petClip;
+        shadowHost.Clip = shadowClip;
+        shadow = new Overlay(148,148,shadowHost,true);
+        pet = new Overlay(148,148,petHost,false,petClick);
         var textCard = Ui.Card(words,new Thickness(16,10,16,10));
         textCard.VerticalAlignment = VerticalAlignment.Bottom;
         textCard.Margin = new Thickness(5,4,5,6);
@@ -335,6 +341,11 @@ internal sealed class DeskVisuals : IDisposable
             sprite.Source = frame.Bitmap;
             shadowSprite.Source = frame.Shadow;
         }
+        // Clip outside the current monitor even when another display touches this edge.
+        var clip = new Rect((area.Left-petLeft)/scale,(area.Top-petTop)/scale,area.Width/scale,area.Height/scale);
+        petClip.Rect=clip;
+        clip.Offset(-1.5,-2.5);
+        shadowClip.Rect=clip;
         shadow.Display(petLeft+1.5*scale,petTop+2.5*scale,scale);
         pet.Display(petLeft,petTop,scale);
         if (words.Text.Length == 0) return;

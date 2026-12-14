@@ -47,20 +47,55 @@ internal static class Native
         var name = new System.Text.StringBuilder(128);
         GetClassName(window,name,name.Capacity);
         if (name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return null;
-        // DWM excludes the invisible resize borders of maximized windows.
-        if (DwmGetWindowAttribute(window,9,out Rect bounds,Marshal.SizeOf<Rect>()) != 0 &&
-            !GetWindowRect(window,out bounds)) return null;
+        int ex = GetWindowLong(window, ExtendedStyle);
+        if ((ex & (Transparent|ToolWindow|NoActivate)) != 0 ||
+            (DwmGetWindowAttribute(window,14,out int cloaked,sizeof(int)) == 0 && cloaked != 0)) return null;
         var monitor = Forms.Screen.FromHandle(window);
-        return CoversScreen(Rectangle.FromLTRB(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom),monitor.Bounds)
-            ? monitor : null;
+        if (!GetWindowRect(window,out Rect raw) || !GetClientRect(window,out Rect client)) return null;
+        Point origin = new(0,0);
+        if (!ClientToScreen(window,ref origin)) return null;
+        var content = new Rectangle(origin.X,origin.Y,client.Right,client.Bottom);
+        if (!CoversScreen(content,monitor.Bounds)) return null;
+        int style = GetWindowLong(window,-16);
+        // Shell state is session-wide. Only use it to support a matching foreground window.
+        int state = 0;
+        if ((style & (FrameBits|Maximized)) != 0 || (ex & WindowEdge) != 0)
+        {
+            long now = Environment.TickCount64;
+            if (shellWindow != window || now >= shellExpires)
+            {
+                shellWindow = window;
+                shellExpires = now + 250;
+                shellState = SHQueryUserNotificationState(out int value) == 0 ? value : 0;
+            }
+            state = shellState;
+        }
+        return Immersive(content,monitor.Bounds,monitor.WorkingArea,style,ex,state,
+            Rectangle.FromLTRB(raw.Left,raw.Top,raw.Right,raw.Bottom)) ? monitor : null;
     }
 
-    internal static bool CoversScreen(Rectangle bounds,Rectangle screen)
+    private const int FrameBits = 0x00400000 | 0x00040000, Maximized = 0x01000000, WindowEdge = 0x100;
+    private static long shellExpires;
+    private static int shellState;
+    private static nint shellWindow;
+    internal static bool Immersive(Rectangle client,Rectangle screen,Rectangle work,int style,int ex,int state,Rectangle outer)
     {
-        const int tolerance = 3;
-        return bounds.Left <= screen.Left + tolerance && bounds.Top <= screen.Top + tolerance &&
-            bounds.Right >= screen.Right - tolerance && bounds.Bottom >= screen.Bottom - tolerance;
+        if (!CoversScreen(client,screen) || (ex & (Transparent|ToolWindow|NoActivate)) != 0) return false;
+        if (state == 3) return true; // exclusive Direct3D
+        if ((style & FrameBits) != 0 || (ex & WindowEdge) != 0) return false;
+        if ((style & Maximized) != 0 && CoversScreen(work,screen))
+            return state == 2 && client == screen && outer == screen;
+        return true;
     }
+
+    internal static bool CoversScreen(Rectangle bounds,Rectangle screen) =>
+        Math.Abs(bounds.Left-screen.Left)<=1 && Math.Abs(bounds.Top-screen.Top)<=1 &&
+        Math.Abs(bounds.Right-screen.Right)<=1 && Math.Abs(bounds.Bottom-screen.Bottom)<=1;
+
+    [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd,ref Point origin);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out int value,int size);
 
     internal static bool EnableMouseInput(nint handle)
     {

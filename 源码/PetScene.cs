@@ -10,8 +10,10 @@ internal enum Outcome { Completed, Later, Interrupted }
 
 internal sealed class PetScene : IDisposable
 {
-    internal enum Phase { Corner, Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
+    internal enum Phase { Peek, Corner, Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
     internal enum Interaction { None, Pressed, Touch, Lifted, Dropping, Settling, Landed, Recovering }
+    private const double PeekSeconds = 1.25, WalkSeconds = 1.1, CornerSeconds = 5;
+    private bool cornerSpeaking;
     private const double ResponseWindow = 6;
     private const double CarrySeconds = 10;
     private const double LandingAt = 0.35;
@@ -95,7 +97,7 @@ internal sealed class PetScene : IDisposable
         nextScreenCheck = last+0.10;
         visual.Passive(false);
         if (fullScreen() is { } full) StartCorner(full);
-        else Enter(Phase.Run);
+        else Enter(Phase.Peek);
         timer.Start();
     }
 
@@ -110,9 +112,41 @@ internal sealed class PetScene : IDisposable
         scale = Native.Scale(screen);
         x = area.Right-76*scale;
         y = area.Bottom-24*scale;
+        cornerSpeaking = false;
         Enter(Phase.Corner);
-        visual.Caption(dialogue.Corner(kind));
-        visual.Place(art.At("talk",0),x,y,scale,area,false);
+        DrawCorner(0);
+    }
+
+    private void DrawCorner(double elapsed)
+    {
+        if (elapsed < PeekSeconds)
+        {
+            visual.Place(art.Peek(elapsed),area.Right-27*scale,y,scale,area,true);
+            return;
+        }
+        double walk = elapsed-PeekSeconds;
+        if (walk < WalkSeconds)
+        {
+            visual.Place(art.At("walk",walk),Mix(area.Right+18*scale,x,walk/WalkSeconds),y,scale,area,true);
+            return;
+        }
+        if (!cornerSpeaking)
+        {
+            cornerSpeaking = true;
+            entered = time()-PeekSeconds-WalkSeconds;
+            visual.Caption(dialogue.Corner(kind));
+            walk = WalkSeconds;
+        }
+        double stay = walk-WalkSeconds;
+        if (stay < CornerSeconds)
+        {
+            visual.Place(art.At("talk",stay),x,y,scale,area,true);
+            return;
+        }
+        double leave = stay-CornerSeconds;
+        if (leave >= WalkSeconds) { Finish(Outcome.Later); return; }
+        if (visual.CurrentSpeech.Text != null) visual.Caption(null);
+        visual.Place(art.At("walk",leave),Mix(x,area.Right+60*scale,leave/WalkSeconds),y,scale,area,false);
     }
 
     internal void OnMouse(Native.RawMouse mouse)
@@ -153,8 +187,7 @@ internal sealed class PetScene : IDisposable
         double elapsed = now - entered;
         if (phase == Phase.Corner)
         {
-            if (elapsed >= 4) Finish(Outcome.Later);
-            else visual.Place(art.At("talk",elapsed),x,y,scale,area,false);
+            DrawCorner(elapsed);
             return;
         }
         if (movingCursor || cursorVeil.Active || (phase == Phase.Reach && elapsed >= 0.64) || now >= nextScreenCheck)
@@ -176,6 +209,16 @@ internal sealed class PetScene : IDisposable
         }
         switch (phase)
         {
+            case Phase.Peek:
+                x = area.Left+27*scale;
+                if (elapsed < PeekSeconds)
+                {
+                    visual.Place(art.Peek(elapsed),x,y,scale,area,false);
+                    return;
+                }
+                x = fromX = area.Left-18*scale;
+                Enter(Phase.Run);
+                break;
             case Phase.Run:
                 Slide(elapsed / 0.9);
                 if (elapsed >= 0.9) Enter(Phase.Brake);
@@ -392,6 +435,7 @@ internal sealed class PetScene : IDisposable
 
     private void SuspendForInteraction()
     {
+        if (phase == Phase.Peek) Enter(Phase.Run);
         if (movingCursor)
         {
             ReleasePointer();

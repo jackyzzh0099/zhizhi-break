@@ -27,7 +27,7 @@ internal static class Verification
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, 4s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, edge peek and walk, 5s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -68,12 +68,19 @@ internal static class Verification
         }
         void Begin()
         {
-            current = 0;
+            current = full == null ? -1.25 : 0;
             pointer = origin;
             held = false;
             completed = null;
             decidedAt = null;
             scene.Start(Reminder.Break,new(),true,false);
+            if (full == null)
+            {
+                Is(PetScene.Phase.Peek);
+                At(-0.6);
+                At(0);
+                Is(PetScene.Phase.Run);
+            }
         }
         void ReachPrompt()
         {
@@ -219,14 +226,20 @@ internal static class Verification
         scene.PetClicked();
         scene.BeginPetPress(origin);
         Require(scene.CurrentInteraction == PetScene.Interaction.None,"Corner ignores taps and drags.");
-        At(current+3.99);
-        Require(scene.Active,"Corner stays for four seconds.");
+        At(current+1.5);
+        Require(scene.CurrentLine==null,"Walk in before caption.");
+        At(current+0.86);
+        At(current+4.99);
+        Require(scene.Active && scene.CurrentLine!=null,"Five full seconds after walking.");
         At(current+0.02);
-        Require(!scene.Active && completed==Outcome.Later,"Corner snoozes after four seconds.");
+        Require(scene.Active && scene.CurrentLine==null,"Walk out after caption.");
+        At(current+1.11);
+        Require(!scene.Active && completed==Outcome.Later,"Corner snoozes after leaving.");
         Begin();
         Is(PetScene.Phase.Corner);
-        At(4);
+        At(2.36); At(7.37); At(8.5);
         Require(!scene.Active,"Full-screen start timed out.");
+        Require(art.Peek(0.1).Alpha.Count(a=>a>0) < art.Peek(0.75).Alpha.Count(a=>a>0),"Paws precede the head.");
     }
 
     private static void TestOverlays(Application app,Artwork art)
@@ -238,15 +251,17 @@ internal static class Verification
         int[] Styles() => app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
             .Select(w => Native.GetWindowLong(new System.Windows.Interop.WindowInteropHelper(w).Handle,-20)).ToArray();
         scene.Start(Reminder.Water,new(),true,true);
+        now=2.4; scene.Tick();
         var passive = Styles();
         const int topmostNoActivate = 0x08000008;
         Require(passive.Length==3 && passive.All(s => (s & (topmostNoActivate|32))==(topmostNoActivate|32)),
             "All three corner windows must be topmost, non-activating and click-through.");
-        now = 4;
+        now = 8.6;
         scene.Tick();
         Require(Styles().Length==0,"Corner windows hidden after timeout.");
         full = null;
         scene.Start(Reminder.Water,new(),true,false);
+        now += 1.26; scene.Tick();
         now += 0.93;
         scene.Tick();
         now += 0.40;
@@ -261,6 +276,13 @@ internal static class Verification
         var area = new Rectangle(-1920,-100,1920,1080);
         Require(Native.CoversScreen(area,area) && !Native.CoversScreen(new Rectangle(-1920,-100,1920,1032),area),
             "Full-screen coverage excludes ordinary maximized windows.");
+        var work = new Rectangle(-1920,-100,1920,1032);
+        bool Full(int style,int state,Rectangle w,int ex=0) =>
+            Native.Immersive(area,area,w,style,ex,state,area);
+        Require(!Full(0x01CF0000,2,area) && !Full(0x01000000,5,area),"Maximized and hidden taskbar.");
+        Require(Full(0,5,work) && Full(0x01000000,5,work) && Full(0x01000000,2,area),"Browser and borderless fullscreen.");
+        Require(!Full(0,2,work,0x80) && Full(0x00CF0000,3,work),"Overlay exclusion and exclusive D3D.");
+        Require(!Native.Immersive(work,area,work,0,0,2,work),"Page video inside working area.");
         foreach (double dpi in new[] { 1.0,1.5,2.0 })
         {
             LiftMotion.Landing Release(int y,int dx,int dy)
