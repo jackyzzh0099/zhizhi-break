@@ -65,12 +65,12 @@ internal sealed class TrayHost : IDisposable
     private Preferences preferences = PreferenceFile.Read() with { StartWithWindows = StartupRegistration.Enabled() };
     private SettingsWindow? settings;
     private bool locked;
-    private bool inhibited;
+    private bool suspended;
 
     internal TrayHost(Application app)
     {
         this.app = app;
-        scene = new PetScene(art);
+        scene = new PetScene(art,dialogue:new Dialogue(PreferenceFile.DialoguePath));
         scene.Finished += Finished;
         schedule.Apply(preferences,null,DateTimeOffset.Now);
         input = new HwndSource(new HwndSourceParameters("PixelMouse Input") { ParentWindow = new nint(-3) });
@@ -96,6 +96,7 @@ internal sealed class TrayHost : IDisposable
         heartbeat.Start();
         SystemEvents.SessionSwitch += SessionChanged;
         SystemEvents.PowerModeChanged += PowerChanged;
+        SystemEvents.DisplaySettingsChanged += DisplayChanged;
     }
 
     internal void OpenSettings()
@@ -143,9 +144,9 @@ internal sealed class TrayHost : IDisposable
 
     private void Preview(Reminder kind, bool real)
     {
-        if (locked || Native.ForegroundIsFullScreen())
+        if (locked || suspended)
         {
-            settings?.Message("退出全屏后即可预览。",true);
+            settings?.Message("解锁或唤醒后即可预览。",true);
             return;
         }
         if (real && !rawMouseAvailable)
@@ -160,18 +161,7 @@ internal sealed class TrayHost : IDisposable
     private void Maintain()
     {
         var now = DateTimeOffset.Now;
-        bool blocked = locked || Native.ForegroundIsFullScreen();
-        if (blocked && !inhibited)
-        {
-            inhibited = true;
-            scene.Interrupt();
-        }
-        if (!blocked && inhibited)
-        {
-            inhibited = false;
-            schedule.ResumeDevice(preferences,now);
-        }
-        if (!blocked && !scene.Active && schedule.Next(now) is { } due)
+        if (!locked && !suspended && !scene.Active && schedule.Next(now) is { } due)
             scene.Start(due,preferences,false,preferences.RealCursor && rawMouseAvailable);
         RefreshStatus(now);
     }
@@ -232,15 +222,19 @@ internal sealed class TrayHost : IDisposable
 
     private void PowerChanged(object sender, PowerModeChangedEventArgs args) => app.Dispatcher.InvokeAsync(() =>
     {
-        if (args.Mode == PowerModes.Suspend) scene.Interrupt();
-        if (args.Mode == PowerModes.Resume) schedule.ResumeDevice(preferences,DateTimeOffset.Now);
+        if (args.Mode == PowerModes.Suspend) { suspended = true; scene.Interrupt(); }
+        if (args.Mode == PowerModes.Resume) { suspended = false; scene.Interrupt(); schedule.ResumeDevice(preferences,DateTimeOffset.Now); }
     });
+
+    private void DisplayChanged(object? sender,EventArgs args) =>
+        app.Dispatcher.InvokeAsync(scene.Interrupt);
 
     public void Dispose()
     {
         heartbeat.Stop();
         SystemEvents.SessionSwitch -= SessionChanged;
         SystemEvents.PowerModeChanged -= PowerChanged;
+        SystemEvents.DisplaySettingsChanged -= DisplayChanged;
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();

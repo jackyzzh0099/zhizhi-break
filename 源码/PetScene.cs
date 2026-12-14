@@ -10,8 +10,8 @@ internal enum Outcome { Completed, Later, Interrupted }
 
 internal sealed class PetScene : IDisposable
 {
-    internal enum Phase { Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
-    internal enum Interaction { None, Pressed, Touch, Lifted, Dropping, Landed, Recovering }
+    internal enum Phase { Corner, Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
+    internal enum Interaction { None, Pressed, Touch, Lifted, Dropping, Settling, Landed, Recovering }
     private const double ResponseWindow = 6;
     private const double CarrySeconds = 10;
     private const double LandingAt = 0.35;
@@ -25,7 +25,10 @@ internal sealed class PetScene : IDisposable
     private readonly Artwork art;
     private readonly DeskVisuals visual;
     private readonly CursorVeil cursorVeil;
-    private readonly Dialogue dialogue = new();
+    private readonly Dialogue dialogue;
+    private readonly Func<Forms.Screen?> fullScreen;
+    private Rectangle monitor;
+    private double nextScreenCheck;
     private readonly Func<int,bool> keyPressed;
     private readonly Func<double> time;
     private readonly Func<Point> pointerPosition;
@@ -54,9 +57,11 @@ internal sealed class PetScene : IDisposable
     internal string? CurrentLine => visual.CurrentSpeech.Text;
 
     internal PetScene(Artwork art,Func<int,bool>? keyPressed = null,Func<double>? elapsedSeconds = null,bool render = true,
-        Func<Point>? pointerPosition = null)
+        Func<Point>? pointerPosition = null,Func<Forms.Screen?>? fullScreen = null,Dialogue? dialogue = null)
     {
         this.art = art;
+        this.dialogue = dialogue ?? new Dialogue();
+        this.fullScreen = fullScreen ?? Native.FullScreenMonitor;
         this.keyPressed = keyPressed ?? Native.Pressed;
         time = elapsedSeconds ?? (() => clock.Elapsed.TotalSeconds);
         this.pointerPosition = pointerPosition ?? (() => Forms.Cursor.Position);
@@ -78,16 +83,36 @@ internal sealed class PetScene : IDisposable
         Forms.Screen screen = Forms.Screen.FromPoint(pointer);
         scale = Native.Scale(screen);
         area = screen.WorkingArea;
+        monitor = screen.Bounds;
         targetX = Math.Clamp(pointer.X - 47 * scale, area.Left + 50 * scale, Math.Max(area.Left + 50 * scale, area.Right - 55 * scale));
         targetY = LimitY(pointer.Y + 58 * scale);
         x = fromX = area.Left - 76 * scale;
         y = targetY;
         fromY = y;
-        last = 0;
         lastClick = double.NegativeInfinity;
         clock.Restart();
-        Enter(Phase.Run);
+        last = time();
+        nextScreenCheck = last+0.10;
+        visual.Passive(false);
+        if (fullScreen() is { } full) StartCorner(full);
+        else Enter(Phase.Run);
         timer.Start();
+    }
+
+    private void StartCorner(Forms.Screen screen)
+    {
+        ReleasePointer();
+        interaction = Interaction.None;
+        pausedSpeech = null;
+        visual.Hide();
+        visual.Passive(true);
+        area = screen.Bounds;
+        scale = Native.Scale(screen);
+        x = area.Right-76*scale;
+        y = area.Bottom-24*scale;
+        Enter(Phase.Corner);
+        visual.Caption(dialogue.Corner(kind));
+        visual.Place(art.At("talk",0),x,y,scale,area,false);
     }
 
     internal void OnMouse(Native.RawMouse mouse)
@@ -126,6 +151,22 @@ internal sealed class PetScene : IDisposable
         if (!Active) return;
         double now = time();
         double elapsed = now - entered;
+        if (phase == Phase.Corner)
+        {
+            if (elapsed >= 4) Finish(Outcome.Later);
+            else visual.Place(art.At("talk",elapsed),x,y,scale,area,false);
+            return;
+        }
+        if (movingCursor || cursorVeil.Active || (phase == Phase.Reach && elapsed >= 0.64) || now >= nextScreenCheck)
+        {
+            nextScreenCheck = now+0.10;
+            if (fullScreen() is { } full)
+            {
+                if (decision.HasValue) Finish(Outcome.Interrupted);
+                else StartCorner(full);
+                return;
+            }
+        }
         double dt = Math.Min(0.055, now - last);
         last = now;
         if (interaction != Interaction.None)
@@ -230,7 +271,7 @@ internal sealed class PetScene : IDisposable
                 lastCursor = pointerPosition();
                 movingCursor = wantsReal && !previousClick && !previousEscape &&
                     area.Contains(lastCursor) && Math.Abs(lastCursor.X - (x + 12 * scale)) < 100 * scale &&
-                    Math.Abs(lastCursor.Y - (y - 43 * scale)) < 95 * scale && !Native.ForegroundIsFullScreen();
+                    Math.Abs(lastCursor.Y - (y - 43 * scale)) < 95 * scale;
                 carryBounds = CarryRoute.SafeArea(area,scale,movingCursor);
                 if (movingCursor)
                 {
@@ -260,7 +301,7 @@ internal sealed class PetScene : IDisposable
                 visual.Caption(dialogue.Farewell(kind));
                 break;
             case Phase.Thanks:
-                visual.Caption(kind == Reminder.Break ? "好耶！起来伸个懒腰吧～" : "好耶！记得慢慢喝～");
+                visual.Caption(dialogue.Accepted(kind));
                 break;
             case Phase.Leave:
                 fromX = x;
@@ -294,11 +335,6 @@ internal sealed class PetScene : IDisposable
             Enter(Phase.AfterRelease);
             return;
         }
-        if (movingCursor && Native.ForegroundIsFullScreen())
-        {
-            Finish(Outcome.Interrupted);
-            return;
-        }
         double speed = area.Width / 20.0;
         if (movingCursor)
         {
@@ -327,7 +363,7 @@ internal sealed class PetScene : IDisposable
 
     private void HandlePointerClick(bool leftButton)
     {
-        if (!Active || interaction != Interaction.None || time()-lastClick < 0.14) return;
+        if (!Active || phase == Phase.Corner || interaction != Interaction.None || time()-lastClick < 0.14) return;
         lastClick = time();
         Point pointer = pointerPosition();
         if (visual.HitsPet(pointer,IsCarrying))
@@ -340,14 +376,14 @@ internal sealed class PetScene : IDisposable
 
     internal void PetClicked()
     {
-        if (!Active || interaction != Interaction.None) return;
+        if (!Active || phase == Phase.Corner || interaction != Interaction.None) return;
         SuspendForInteraction();
         StartTouch();
     }
 
     internal void BeginPetPress(Point pointer)
     {
-        if (!Active || interaction != Interaction.None) return;
+        if (!Active || phase == Phase.Corner || interaction != Interaction.None) return;
         SuspendForInteraction();
         pressPoint = pointer;
         SetInteraction(Interaction.Pressed);
@@ -374,7 +410,7 @@ internal sealed class PetScene : IDisposable
         visual.Caption(dialogue.PettedLine());
     }
 
-    private void ReleasePetPress()
+    private void ReleasePetPress(double? frameTime = null)
     {
         if (interaction == Interaction.Pressed)
         {
@@ -384,11 +420,11 @@ internal sealed class PetScene : IDisposable
                 StartTouch();
                 return;
             }
-            lift.Begin(pressPoint,area,scale);
+            lift.Begin(pressPoint,area,scale,monitor);
             lift.Follow(pointer,Math.Clamp(time()-interactionAt,0.008,0.075));
         }
         else if (interaction == Interaction.Lifted)
-            lift.Follow(pointerPosition(),Math.Clamp(time()-last,0,0.055));
+            lift.Follow(pointerPosition(),Math.Clamp(frameTime ?? (time()-last),0.008,0.055));
         else return;
         lift.Release();
         SetInteraction(Interaction.Dropping);
@@ -416,7 +452,8 @@ internal sealed class PetScene : IDisposable
                 }
                 Point pointer = pointerPosition();
                 if (elapsed < 0.18 && Math.Abs(pointer.X-pressPoint.X)+Math.Abs(pointer.Y-pressPoint.Y) < 8*scale) return;
-                lift.Begin(pointer,area,scale);
+                lift.Begin(pressPoint,area,scale,monitor);
+                lift.Follow(pointer,Math.Clamp(elapsed,0.008,0.055));
                 SetInteraction(Interaction.Lifted);
                 lastLiftLine = now;
                 visual.Caption(dialogue.LiftLine(false));
@@ -426,7 +463,7 @@ internal sealed class PetScene : IDisposable
                 frame = elapsed >= 2.8 ? art.Get("attention_idle") : art.At("attention",elapsed);
                 break;
             case Interaction.Lifted:
-                if (!keyPressed(0x01)) { ReleasePetPress(); return; }
+                if (!keyPressed(0x01)) { ReleasePetPress(dt); return; }
                 lift.Follow(pointerPosition(),dt);
                 if (now-lastLiftLine >= (lift.Speed > 510 ? 1.6 : 3.8))
                 {
@@ -437,9 +474,25 @@ internal sealed class PetScene : IDisposable
             case Interaction.Dropping:
                 if (lift.Fall(dt))
                 {
-                    SetInteraction(Interaction.Landed);
-                    visual.Caption(dialogue.LandedLine());
+                    if (lift.Result == LiftMotion.Landing.Tumble)
+                    {
+                        SetInteraction(Interaction.Landed);
+                        visual.Caption(dialogue.LandedLine());
+                    }
+                    else
+                    {
+                        SetInteraction(Interaction.Settling);
+                        if (lift.Result == LiftMotion.Landing.Tender) visual.Caption(dialogue.GentleLine());
+                        frame = art.Get("brake_01");
+                    }
                 }
+                break;
+            case Interaction.Settling:
+                bool tender = lift.Result == LiftMotion.Landing.Tender;
+                if (elapsed >= (tender ? 2.8 : 0.82)) { ResumeAfterInteraction(true); return; }
+                // Bend the knees, spring up slightly, then plant both feet and nod.
+                frame = elapsed < 0.09 ? art.Get("brake_01") : elapsed < 0.19 ? art.Get("brake_02") :
+                    elapsed < 0.40 ? art.Get("stand") : tender ? art.At("attention",elapsed-0.40) : art.At("idle",elapsed-0.40);
                 break;
             case Interaction.Landed:
                 if (elapsed >= RestOnGround)
@@ -455,10 +508,15 @@ internal sealed class PetScene : IDisposable
                 break;
         }
 
-        if (interaction is Interaction.Lifted or Interaction.Dropping or Interaction.Landed)
+        if (interaction is Interaction.Lifted or Interaction.Dropping or Interaction.Landed or Interaction.Settling)
         {
             x = lift.X;
             y = lift.Feet;
+            if (interaction == Interaction.Settling)
+            {
+                double t = Math.Clamp((now-interactionAt-0.12)/0.26,0,1);
+                y -= scale*5*4*t*(1-t);
+            }
             angle = lift.Angle;
             frame ??= interaction == Interaction.Landed ? art.Get("fallen") :
                 art.Get(lift.Speed > 455 ? (now%0.52 < 0.26 ? "lift_dizzy" : "lift_wink") :
@@ -537,6 +595,7 @@ internal sealed class PetScene : IDisposable
 
     internal void Choose(Outcome choice)
     {
+        if (!Active || interaction != Interaction.None || phase is not (Phase.Prompt or Phase.Ask)) return;
         decision = (choice,DateTimeOffset.Now);
         Enter(choice == Outcome.Completed ? Phase.Thanks : Phase.Wave);
     }
@@ -550,6 +609,7 @@ internal sealed class PetScene : IDisposable
     public void Dispose()
     {
         Stop();
+        dialogue.Flush();
         visual.Dispose();
         cursorVeil.Dispose();
     }

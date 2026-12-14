@@ -71,6 +71,7 @@ internal static class PreferenceFile
 {
     private static readonly string DirectoryPath = Environment.GetEnvironmentVariable("PIXELMOUSE_DATA_DIR") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixelMouse");
+    internal static string DialoguePath => Path.Combine(DirectoryPath,"dialogue.json");
     private static string Config => Path.Combine(DirectoryPath, "settings.json");
 
     internal static Preferences Read()
@@ -245,8 +246,43 @@ internal sealed class Artwork
 
 internal sealed class Dialogue
 {
-    private readonly Dictionary<string, Queue<string>> decks = new();
-    private readonly Dictionary<string, string> last = new();
+    private readonly Dictionary<string,List<int>> seen = new();
+    private readonly string? history;
+    private System.Threading.Tasks.Task pending = System.Threading.Tasks.Task.CompletedTask;
+
+    internal Dialogue(string? history = null)
+    {
+        this.history = history;
+        if (history is null) return;
+        try
+        {
+            if (new FileInfo(history) is { Exists:true, Length: <= 65536 })
+                seen = JsonSerializer.Deserialize<Dictionary<string,List<int>>>(File.ReadAllText(history)) ?? new();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException or JsonException)
+        {
+            // History is optional, including on read-only profiles.
+        }
+    }
+
+    private void SaveHistory()
+    {
+        if (history is null) return;
+        string snapshot = JsonSerializer.Serialize(seen);
+        pending = pending.ContinueWith(_ =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+                File.WriteAllText(history+".tmp",snapshot);
+                File.Move(history+".tmp",history,true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException) { }
+        },System.Threading.Tasks.TaskScheduler.Default);
+    }
+
+    internal void Flush() => pending.Wait(TimeSpan.FromSeconds(1));
+
     private static readonly string[] BreakFirst =
     {
         "辛苦整整{0}啦～该站起来走走了！", "{0}过去啦，起来伸个懒腰吧！",
@@ -365,6 +401,29 @@ internal sealed class Dialogue
         "哎哟。没事没事，我先喘口气。"
     };
 
+    private static readonly string[] Gentle =
+    {
+        "谢谢你呀，两只小脚都稳稳着地啦！", "咦，已经到了？你放得好轻呀。谢谢～",
+        "谢谢你等我把小脚伸好。", "轻轻落地，连胡须都没抖一下！谢谢你～",
+        "我刚想闭眼，你就把我接稳啦。谢谢！", "嘿嘿，尾巴也安稳着陆。谢谢你呀！",
+        "谢谢你这么小心。来，击个爪！", "好舒服呀，像踩进了小窝里的棉花。",
+        "谢谢你轻轻放下我。手也歇一歇吧。", "我站稳啦！送你一朵小红花，谢谢你。",
+        "谢谢啦，刚才那一下好温柔呀。", "一只脚，两只脚……好啦！谢谢你等我。",
+        "谢谢你的顺风车，吱吱平安到站～", "悄悄落地成功！谢谢你配合我，嘻嘻。",
+        "你还给我的小尾巴留了位置，谢谢呀！", "连耳朵都没晃，太稳啦！谢谢你。",
+        "谢谢你呀，给你一个小小的拥抱。", "我都准备好打滚了，结果站得稳稳的！谢谢～",
+        "你放得这么轻，我也轻轻说声谢谢。", "谢谢你送我下来。换我陪你一会儿吧！",
+        "小爪子刚好踩到地。谢谢你接住我！", "谢谢你，我的小屁股今天放假啦！",
+        "谢谢啦！这么轻，差点以为自己会飞了。", "谢谢你对我这么温柔。对自己也要哦～"
+    };
+    internal string GentleLine() => Choose("gentle",Gentle);
+    internal string Corner(Reminder kind) => kind == Reminder.Break
+        ? Choose("cornerBreak",["该歇一歇啦，松松肩吧～","有空就站起来走两步呀！","眨眨眼，看看远处吧。","吱！别忘了伸个懒腰～","坐了好久啦，起来活动一下吧。","忙完这段，记得起来走走哦。","让眼睛也休息一会儿吧～","有个小空当？站起来伸伸腰！"])
+        : Choose("cornerWater",["水杯在旁边吗？喝一口吧！","吱！到喝水时间啦～","趁这个空当，抿两口水吧。","记得给杯子续点水呀～","忙完这一段，喝点水吧！","来，和吱吱一起喝口水。","别让水杯等太久啦～","小小提醒，喝两口水呀！"]);
+    internal string Accepted(Reminder kind) => kind == Reminder.Break
+        ? Choose("yesBreak",["好耶！起来伸个懒腰吧～","走，咱们一起松松肩！","我看家，你去走走吧！","好呀，咱们都歇会儿～","去窗边看看吧，等你回来！","这就对啦，慢慢伸个腰～"])
+        : Choose("yesWater",["好耶！记得慢慢喝～","干杯！我也喝一口。","带上杯子，出发！","好呀，小口小口喝～","我在这儿等你接水回来！","咕嘟咕嘟，喝水快乐！"]);
+
     internal string First(Reminder kind, int minutes)
     {
         string length = minutes == 60 ? "一个小时" : minutes % 60 == 0 ? $"{minutes / 60} 小时" : $"{minutes} 分钟";
@@ -383,14 +442,16 @@ internal sealed class Dialogue
 
     private string Choose(string key, string[] source)
     {
-        if (!decks.TryGetValue(key, out var deck) || deck.Count == 0)
-        {
-            var shuffled = (string[])source.Clone();
-            Random.Shared.Shuffle(shuffled);
-            if (last.TryGetValue(key,out var recent) && shuffled[0] == recent)
-                (shuffled[0],shuffled[1]) = (shuffled[1],shuffled[0]);
-            deck = decks[key] = new Queue<string>(shuffled);
-        }
-        return last[key] = deck.Dequeue();
+        if (!seen.TryGetValue(key,out var used) || used is null || used.Count > source.Length ||
+            used.Any(i => i < 0 || i >= source.Length) || used.Distinct().Count() != used.Count)
+            used = seen[key] = new();
+        int previous = used.Count == 0 ? -1 : used[^1];
+        if (used.Count == source.Length) used.Clear();
+        var pool = Enumerable.Range(0,source.Length)
+            .Where(i => !used.Contains(i) && (source.Length == 1 || i != previous)).ToArray();
+        int index = pool[Random.Shared.Next(pool.Length)];
+        used.Add(index);
+        SaveHistory();
+        return source[index];
     }
 }

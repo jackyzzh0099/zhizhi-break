@@ -21,13 +21,13 @@ internal static class Native
 
     internal static void StyleOverlay(nint window, bool clickThrough)
     {
-        int style = GetWindowLong(window, ExtendedStyle);
+        int style = GetWindowLong(window, ExtendedStyle) & ~Transparent;
         SetWindowLong(window, ExtendedStyle, style | NoActivate | ToolWindow | (clickThrough ? Transparent : 0));
     }
 
-    internal static void Place(Window window, nint handle, int x, int y, double scale)
+    internal static bool Place(Window window, nint handle, int x, int y, double scale)
     {
-        SetWindowPos(handle, new nint(-1), x, y,
+        return SetWindowPos(handle, new nint(-1), x, y,
             (int)Math.Round(window.Width * scale), (int)Math.Round(window.Height * scale), NoActivatePosition);
     }
 
@@ -37,13 +37,26 @@ internal static class Native
         return GetDpiForMonitor(monitor, 0, out uint x, out _) == 0 ? x / 96.0 : 1;
     }
 
-    internal static bool ForegroundIsFullScreen()
+    internal static Forms.Screen? FullScreenMonitor()
     {
         nint window = GetForegroundWindow();
-        if (window == 0 || window == GetDesktopWindow() || window == GetShellWindow()) return false;
+        if (window == 0 || window == GetDesktopWindow() || window == GetShellWindow() ||
+            IsIconic(window) || !IsWindowVisible(window)) return null;
         GetWindowThreadProcessId(window, out uint process);
-        if (process == Environment.ProcessId || !GetWindowRect(window, out Rect bounds)) return false;
-        Rectangle screen = Forms.Screen.FromHandle(window).Bounds;
+        if (process == Environment.ProcessId) return null;
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(window,name,name.Capacity);
+        if (name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return null;
+        // DWM excludes the invisible resize borders of maximized windows.
+        if (DwmGetWindowAttribute(window,9,out Rect bounds,Marshal.SizeOf<Rect>()) != 0 &&
+            !GetWindowRect(window,out bounds)) return null;
+        var monitor = Forms.Screen.FromHandle(window);
+        return CoversScreen(Rectangle.FromLTRB(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom),monitor.Bounds)
+            ? monitor : null;
+    }
+
+    internal static bool CoversScreen(Rectangle bounds,Rectangle screen)
+    {
         const int tolerance = 3;
         return bounds.Left <= screen.Left + tolerance && bounds.Top <= screen.Top + tolerance &&
             bounds.Right >= screen.Right - tolerance && bounds.Bottom >= screen.Bottom - tolerance;
@@ -117,11 +130,15 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)]
     private struct CursorInfo { public uint Size, Flags; public nint Handle; public Point Position; }
 
-    [DllImport("user32.dll")] private static extern int GetWindowLong(nint hwnd, int index);
+    [DllImport("user32.dll")] internal static extern int GetWindowLong(nint hwnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(nint hwnd, int index, int value);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Point point, int flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(nint hwnd,System.Text.StringBuilder name,int length);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out Rect bounds,int size);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern nint GetDesktopWindow();
     [DllImport("user32.dll")] private static extern nint GetShellWindow();

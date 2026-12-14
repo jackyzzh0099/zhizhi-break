@@ -72,7 +72,8 @@ internal static class Ui
 internal sealed class Overlay : Window
 {
     private nint handle;
-    private readonly bool clickThrough;
+    private bool clickThrough;
+    private long refreshAt;
     private readonly Action<bool>? click;
     private bool closed;
     private bool maskCursor;
@@ -119,7 +120,7 @@ internal sealed class Overlay : Window
                 handled = true;
                 return 1;
             }
-            if (click is not null && message is (0x0201 or 0x0204 or 0x0207 or 0x020B))
+            if (!clickThrough && click is not null && message is (0x0201 or 0x0204 or 0x0207 or 0x020B))
             {
                 handled = true;
                 click(message == 0x0201);
@@ -133,6 +134,13 @@ internal sealed class Overlay : Window
     {
         closed = true;
         base.OnClosed(e);
+    }
+
+    internal void PassThrough(bool enabled)
+    {
+        if (enabled == clickThrough) return;
+        clickThrough = enabled;
+        if (handle != 0) Native.StyleOverlay(handle,enabled);
     }
 
     internal void Dismiss() { if (!closed && IsVisible) Hide(); }
@@ -162,14 +170,16 @@ internal sealed class Overlay : Window
         if (handle == 0) new WindowInteropHelper(this).EnsureHandle();
         int pixelX = (int)Math.Round(x);
         int pixelY = (int)Math.Round(y);
-        if (IsVisible && lastX == pixelX && lastY == pixelY && lastScale == scale) return;
+        // Reassert HWND_TOPMOST even when the pet is standing still.
+        long now = Environment.TickCount64;
+        if (IsVisible && lastX == pixelX && lastY == pixelY && lastScale == scale && now < refreshAt) return;
         lastX = pixelX; lastY = pixelY; lastScale = scale;
-        Native.Place(this, handle, pixelX, pixelY, scale);
         if (!IsVisible)
         {
+            if (!Native.Place(this,handle,pixelX,pixelY,scale)) return;
             Show();
-            Native.Place(this, handle, pixelX, pixelY, scale);
         }
+        refreshAt = Native.Place(this,handle,pixelX,pixelY,scale) ? now+250 : 0;
     }
 }
 
@@ -278,6 +288,7 @@ internal sealed class DeskVisuals : IDisposable
         actions = new Overlay(304,36,choices,false);
     }
 
+    internal void Passive(bool enabled) => pet.PassThrough(enabled);
     internal bool HasChoices => choicesShown;
     internal void SetCursorMask(bool hidden) => pet.SetCursorMask(hidden);
 

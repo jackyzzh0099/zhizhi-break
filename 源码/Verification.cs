@@ -16,15 +16,18 @@ internal static class Verification
         try
         {
             TestRules();
+            TestHistory();
+            TestLandings();
             TestRoute();
             TestLiftAndMask();
             var art = new Artwork();
             TestScene(art);
+            TestOverlays(app,art);
             var settings = new SettingsWindow(new(),art,_ => { },(_, _) => { });
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, 4s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -51,7 +54,8 @@ internal static class Verification
         var pointer = origin;
         bool held = false;
         double current = 0;
-        using var scene = new PetScene(art,key => key == 1 && held,() => current,render:false,pointerPosition:() => pointer);
+        System.Windows.Forms.Screen? full = null;
+        using var scene = new PetScene(art,key => key == 1 && held,() => current,render:false,pointerPosition:() => pointer,fullScreen:() => full);
         Outcome? completed = null;
         DateTimeOffset? decidedAt = null;
         scene.Finished += (_,result,_,time) => { completed = result; decidedAt = time; };
@@ -187,12 +191,113 @@ internal static class Verification
         Is(PetScene.Phase.Prompt,true);
         Require(scene.CurrentLine == originalPrompt,"Dragging resumes the same prompt.");
 
+        pointer.Y = desktop.Bottom-18;
+        held = true;
+        scene.BeginPetPress(pointer);
+        At(current+0.24);
+        held = false;
+        At(current+0.02);
+        At(current+0.02);
+        Require(scene.CurrentInteraction == PetScene.Interaction.Settling && !scene.HasChoices &&
+            scene.CurrentLine != null,"Tender release thanks the user.");
+        At(current+0.20);
+        At(current+0.38);
+        At(current+2.30);
+        Is(PetScene.Phase.Prompt,true);
+        Require(scene.CurrentLine == originalPrompt,"Soft landing restores original prompt.");
+        pointer = origin;
         scene.Choose(Outcome.Later);
         Is(PetScene.Phase.Wave);
         PickUpAndDrop(false);
         Is(PetScene.Phase.Leave);
         At(current+25);
         Require(completed == Outcome.Later,"A finished reminder still leaves and preserves its snooze decision.");
+        ReachCarry();
+        full = System.Windows.Forms.Screen.FromPoint(origin);
+        At(current+0.15);
+        Is(PetScene.Phase.Corner);
+        scene.PetClicked();
+        scene.BeginPetPress(origin);
+        Require(scene.CurrentInteraction == PetScene.Interaction.None,"Corner ignores taps and drags.");
+        At(current+3.99);
+        Require(scene.Active,"Corner stays for four seconds.");
+        At(current+0.02);
+        Require(!scene.Active && completed==Outcome.Later,"Corner snoozes after four seconds.");
+        Begin();
+        Is(PetScene.Phase.Corner);
+        At(4);
+        Require(!scene.Active,"Full-screen start timed out.");
+    }
+
+    private static void TestOverlays(Application app,Artwork art)
+    {
+        double now = 0;
+        var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+        System.Windows.Forms.Screen? full = screen;
+        using var scene = new PetScene(art,_ => false,() => now,fullScreen:() => full);
+        int[] Styles() => app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
+            .Select(w => Native.GetWindowLong(new System.Windows.Interop.WindowInteropHelper(w).Handle,-20)).ToArray();
+        scene.Start(Reminder.Water,new(),true,true);
+        var passive = Styles();
+        const int topmostNoActivate = 0x08000008;
+        Require(passive.Length==3 && passive.All(s => (s & (topmostNoActivate|32))==(topmostNoActivate|32)),
+            "All three corner windows must be topmost, non-activating and click-through.");
+        now = 4;
+        scene.Tick();
+        Require(Styles().Length==0,"Corner windows hidden after timeout.");
+        full = null;
+        scene.Start(Reminder.Water,new(),true,false);
+        now += 0.93;
+        scene.Tick();
+        now += 0.40;
+        scene.Tick();
+        var active = Styles();
+        Require(active.Length==4 && active.All(s => (s & topmostNoActivate)==topmostNoActivate) &&
+            active.Count(s => (s & 32)==0)==2,"Only pet and buttons receive pointer input in normal mode.");
+    }
+
+    private static void TestLandings()
+    {
+        var area = new Rectangle(-1920,-100,1920,1080);
+        Require(Native.CoversScreen(area,area) && !Native.CoversScreen(new Rectangle(-1920,-100,1920,1032),area),
+            "Full-screen coverage excludes ordinary maximized windows.");
+        foreach (double dpi in new[] { 1.0,1.5,2.0 })
+        {
+            LiftMotion.Landing Release(int y,int dx,int dy)
+            {
+                var motion = new LiftMotion();
+                motion.Begin(new Point(-900-dx,y-dy),area,dpi);
+                motion.Follow(new Point(-900,y),0.025);
+                motion.Release();
+                return motion.Result;
+            }
+            Require(Release(709,0,0)==LiftMotion.Landing.Tumble,"High drop.");
+            Require(Release(710,0,0)==LiftMotion.Landing.Tender,"Lower quarter includes boundary.");
+            Require(Release(960,0,(int)(10*dpi))==LiftMotion.Landing.Soft,"Moderate set-down.");
+            Require(Release(960,0,120)==LiftMotion.Landing.Tumble,"Downward throw at floor.");
+            Require(Release(780,0,-100)==LiftMotion.Landing.Tumble,"Upward fling.");
+            Require(Release(960,150,0)==LiftMotion.Landing.Tumble,"Sideways throw.");
+        }
+    }
+
+    private static void TestHistory()
+    {
+        string path = Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
+        try
+        {
+            File.WriteAllText(path,"{broken");
+            string[] thanks = new string[25];
+            var first = new System.Collections.Generic.HashSet<string>();
+            for (int i=0;i<thanks.Length;i++)
+            {
+                var dialogue = new Dialogue(path);
+                thanks[i] = dialogue.GentleLine();
+                if (i<17) Require(first.Add(dialogue.First(Reminder.Break,60)),"Repeat on restart.");
+                dialogue.Flush();
+            }
+            Require(thanks.Take(24).Distinct().Count()==24 && thanks[23]!=thanks[24],"Tender shuffle boundary.");
+        }
+        finally { File.Delete(path); }
     }
 
     private static void TestLiftAndMask()
