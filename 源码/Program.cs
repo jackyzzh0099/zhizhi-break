@@ -162,7 +162,7 @@ internal sealed class TrayHost : IDisposable
     {
         var now = DateTimeOffset.Now;
         if (!locked && !suspended && !scene.Active && schedule.Next(now) is { } due)
-            scene.Start(due,preferences,false,preferences.RealCursor && rawMouseAvailable);
+            scene.Start(due,preferences,false,preferences.RealCursor && rawMouseAvailable,schedule.IsSnoozed(due));
         RefreshStatus(now);
     }
 
@@ -195,8 +195,7 @@ internal sealed class TrayHost : IDisposable
     private void Finished(Reminder kind, Outcome result, bool preview, DateTimeOffset? decisionTime)
     {
         if (!preview)
-            schedule.Finish(kind,result == Outcome.Later ? preferences.SnoozeMinutes : preferences.Minutes(kind),
-                DateTimeOffset.Now,decisionTime);
+            schedule.Finish(kind,result,preferences,DateTimeOffset.Now,decisionTime);
     }
 
     private nint ReadInput(nint hwnd,int message,nint wParam,nint lParam,ref bool handled)

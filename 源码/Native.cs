@@ -15,7 +15,7 @@ internal static class Native
     private const int NoActivate = 0x08000000;
     private const int ToolWindow = 0x80;
     private const int Transparent = 0x20;
-    private const int NoActivatePosition = 0x10;
+    private const uint NoSize = 0x1, NoZOrder = 0x4, NoActivatePosition = 0x10;
     internal const int InputMessage = 0x00FF;
     private static readonly Lazy<nint> BlankCursor = new(CreateBlankCursor);
 
@@ -25,11 +25,24 @@ internal static class Native
         SetWindowLong(window, ExtendedStyle, style | NoActivate | ToolWindow | (clickThrough ? Transparent : 0));
     }
 
-    internal static bool Place(Window window, nint handle, int x, int y, double scale)
+    internal static bool NeedsRaise(nint handle)
     {
-        return SetWindowPos(handle, new nint(-1), x, y,
-            (int)Math.Round(window.Width * scale), (int)Math.Round(window.Height * scale), NoActivatePosition);
+        if ((GetWindowLong(handle,ExtendedStyle) & 8) == 0) return true;
+        nint foreground = GetForegroundWindow();
+        if (foreground == 0 || foreground == handle || !GetWindowRect(handle,out var bounds) ||
+            !GetWindowRect(foreground,out var front) || bounds.Right <= front.Left || bounds.Left >= front.Right ||
+            bounds.Bottom <= front.Top || bounds.Top >= front.Bottom) return false;
+        // An immersive foreground window can itself be topmost. Ignore our own sibling overlays.
+        const uint previous = 3;
+        nint above = handle;
+        for (int i=0; i<64 && (above=GetWindow(above,previous)) != 0; i++)
+            if (above == foreground) return true;
+        return false;
     }
+
+    internal static bool Place(nint handle,int x,int y,int width,int height,bool raise,bool resize) =>
+        SetWindowPos(handle,new nint(-1),x,y,width,height,
+            NoActivatePosition | (raise ? 0 : NoZOrder) | (resize ? 0 : NoSize));
 
     internal static double Scale(Forms.Screen screen)
     {
@@ -175,6 +188,7 @@ internal static class Native
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(nint hwnd,System.Text.StringBuilder name,int length);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out Rect bounds,int size);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd,uint command);
     [DllImport("user32.dll")] private static extern nint GetDesktopWindow();
     [DllImport("user32.dll")] private static extern nint GetShellWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);

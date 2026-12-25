@@ -72,13 +72,12 @@ internal static class Ui
 internal sealed class Overlay : Window
 {
     private nint handle;
-    private bool clickThrough;
+    private readonly bool clickThrough;
     private long refreshAt;
     private readonly Action<bool>? click;
     private bool closed;
     private bool maskCursor;
-    private int lastX, lastY;
-    private double lastScale;
+    private int lastX, lastY, lastWidth, lastHeight;
 
     internal Overlay(double width, double height, UIElement content, bool clickThrough, Action<bool>? click = null)
     {
@@ -136,13 +135,6 @@ internal sealed class Overlay : Window
         base.OnClosed(e);
     }
 
-    internal void PassThrough(bool enabled)
-    {
-        if (enabled == clickThrough) return;
-        clickThrough = enabled;
-        if (handle != 0) Native.StyleOverlay(handle,enabled);
-    }
-
     internal void Dismiss() { if (!closed && IsVisible) Hide(); }
     internal void Destroy() { if (!closed) Close(); }
     internal void HideSystemCursor()
@@ -170,16 +162,21 @@ internal sealed class Overlay : Window
         if (handle == 0) new WindowInteropHelper(this).EnsureHandle();
         int pixelX = (int)Math.Round(x);
         int pixelY = (int)Math.Round(y);
-        // Reassert HWND_TOPMOST even when the pet is standing still.
+        int width = (int)Math.Round(Width*scale), height = (int)Math.Round(Height*scale);
+        // Moving the shadow to HWND_TOPMOST on every tick briefly put it over the sprite.
+        // Keep the stack stable during movement and repair actual occlusion only.
         long now = Environment.TickCount64;
-        if (IsVisible && lastX == pixelX && lastY == pixelY && lastScale == scale && now < refreshAt) return;
-        lastX = pixelX; lastY = pixelY; lastScale = scale;
-        if (!IsVisible)
+        bool show = !IsVisible, raise = show;
+        if (show || now >= refreshAt)
         {
-            if (!Native.Place(this,handle,pixelX,pixelY,scale)) return;
-            Show();
+            raise = show || Native.NeedsRaise(handle);
+            refreshAt = now+250;
         }
-        refreshAt = Native.Place(this,handle,pixelX,pixelY,scale) ? now+250 : 0;
+        bool resize = show || lastWidth != width || lastHeight != height;
+        if (!raise && !resize && lastX == pixelX && lastY == pixelY) return;
+        if (!Native.Place(handle,pixelX,pixelY,width,height,raise,resize)) { refreshAt = 0; return; }
+        lastX = pixelX; lastY = pixelY; lastWidth = width; lastHeight = height;
+        if (show) Show();
     }
 }
 
@@ -294,7 +291,6 @@ internal sealed class DeskVisuals : IDisposable
         actions = new Overlay(304,36,choices,false);
     }
 
-    internal void Passive(bool enabled) => pet.PassThrough(enabled);
     internal bool HasChoices => choicesShown;
     internal void SetCursorMask(bool hidden) => pet.SetCursorMask(hidden);
 
@@ -313,13 +309,17 @@ internal sealed class DeskVisuals : IDisposable
 
     internal void Caption(string? text, params (string Caption, Action Click)[] buttons)
     {
+        bool compact = buttons.Length == 1;
+        bubble.Width = actions.Width = compact ? 176 : 304;
+        words.TextAlignment = compact ? TextAlignment.Center : TextAlignment.Left;
+        choices.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         words.Text = text ?? "";
         CurrentSpeech = new(text,buttons);
         choices.Children.Clear();
         foreach (var (caption, click) in buttons)
         {
             var button = Ui.Button(caption, click, choices.Children.Count == 0, 34);
-            button.Margin = ButtonMargin;
+            if (!compact) button.Margin = ButtonMargin;
             choices.Children.Add(button);
         }
         choicesShown = buttons.Length > 0;
@@ -343,15 +343,16 @@ internal sealed class DeskVisuals : IDisposable
         }
         // Clip outside the current monitor even when another display touches this edge.
         var clip = new Rect((area.Left-petLeft)/scale,(area.Top-petTop)/scale,area.Width/scale,area.Height/scale);
-        petClip.Rect=clip;
+        var local = new Rect(0,0,148,148);
+        petClip.Rect=Rect.Intersect(local,clip);
         clip.Offset(-1.5,-2.5);
-        shadowClip.Rect=clip;
+        shadowClip.Rect=Rect.Intersect(local,clip);
         shadow.Display(petLeft+1.5*scale,petTop+2.5*scale,scale);
         pet.Display(petLeft,petTop,scale);
         if (words.Text.Length == 0) return;
 
-        double horizontal = Math.Clamp(x - 155 * scale, area.Left + 5,
-            Math.Max(area.Left + 5, area.Right - 309 * scale));
+        double horizontal = Math.Clamp(x - (bubble.Width/2+3) * scale, area.Left + 5,
+            Math.Max(area.Left + 5, area.Right - (bubble.Width+5) * scale));
         double spriteTop = y - 96 * scale;
         double below = y + 5 * scale;
         double bottom = spriteTop - (choicesShown ? 43 : 3) * scale;
@@ -359,7 +360,7 @@ internal sealed class DeskVisuals : IDisposable
         if (bottom < area.Top + 75 * scale)
             top = Math.Min(area.Bottom - (choicesShown ? 153 : 117) * scale, below - 66 * scale);
         bubble.Display(horizontal,top,scale);
-        if (choicesShown) actions.Display(horizontal + 4 * scale,top + 119 * scale,scale);
+        if (choicesShown) actions.Display(horizontal + (choices.Children.Count == 1 ? 0 : 4 * scale),top + 119 * scale,scale);
     }
 
     internal void Hide()

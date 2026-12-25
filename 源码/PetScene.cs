@@ -13,7 +13,7 @@ internal sealed class PetScene : IDisposable
     internal enum Phase { Peek, Corner, Run, Brake, Prompt, Reach, Carry, Fall, Recover, AfterRelease, Ask, Wave, Leave, Thanks }
     internal enum Interaction { None, Pressed, Touch, Lifted, Dropping, Settling, Landed, Recovering }
     private const double PeekSeconds = Artwork.PeekDuration, WalkSeconds = 1.1, CornerSeconds = 5;
-    private bool cornerSpeaking;
+    private double? cornerLeaveAt;
     private const double ResponseWindow = 6;
     private const double CarrySeconds = 10;
     private const double LandingAt = 0.35;
@@ -49,7 +49,7 @@ internal sealed class PetScene : IDisposable
     private double lastClick;
     private int exitDirection;
     private Point lastCursor;
-    private bool preview, wantsReal, movingCursor, previousEscape, previousClick;
+    private bool preview, wantsReal, movingCursor, previousEscape, previousClick, followUp;
     internal event Action<Reminder,Outcome,bool,DateTimeOffset?>? Finished;
     internal bool Active => timer.IsEnabled;
     internal bool IsCarrying => Active && phase == Phase.Carry && interaction == Interaction.None;
@@ -73,12 +73,13 @@ internal sealed class PetScene : IDisposable
         timer.Tick += (_, _) => Tick();
     }
 
-    internal void Start(Reminder kind, Preferences preferences, bool preview, bool real)
+    internal void Start(Reminder kind, Preferences preferences, bool preview, bool real, bool followUp = false)
     {
         Stop();
         this.kind = kind;
         this.settings = preferences;
         this.preview = preview;
+        this.followUp = followUp;
         wantsReal = real;
         decision = null;
         Point pointer = pointerPosition();
@@ -95,7 +96,6 @@ internal sealed class PetScene : IDisposable
         clock.Restart();
         last = time();
         nextScreenCheck = last+0.10;
-        visual.Passive(false);
         if (fullScreen() is { } full) StartCorner(full);
         else Enter(Phase.Peek);
         timer.Start();
@@ -106,47 +106,68 @@ internal sealed class PetScene : IDisposable
         ReleasePointer();
         interaction = Interaction.None;
         pausedSpeech = null;
-        visual.Hide();
-        visual.Passive(true);
-        area = screen.Bounds;
+        monitor = area = screen.Bounds;
         scale = Native.Scale(screen);
-        x = area.Right-76*scale;
+        x = area.Right-27*scale;
         y = area.Bottom-24*scale;
-        cornerSpeaking = false;
+        cornerLeaveAt = null;
         Enter(Phase.Corner);
-        DrawCorner(0);
+        DrawCorner(entered);
     }
 
-    private void DrawCorner(double elapsed)
+    private void DrawCorner(double now)
     {
-        if (elapsed < PeekSeconds)
+        double elapsed = now-entered;
+        if (cornerLeaveAt is null)
         {
-            visual.Place(art.Peek(elapsed),area.Right-27*scale,y,scale,area,true);
+            if (elapsed < PeekSeconds)
+            {
+                visual.Place(art.Peek(elapsed),x,y,scale,area,true);
+                return;
+            }
+            double walk = elapsed-PeekSeconds;
+            x = Mix(area.Right+18*scale,area.Right-76*scale,Math.Min(1,walk/WalkSeconds));
+            if (walk < WalkSeconds)
+            {
+                visual.Place(art.At("walk",walk),x,y,scale,area,true);
+                return;
+            }
+            ShowCornerPrompt(now);
+        }
+        double leave = now-cornerLeaveAt.Value;
+        if (leave < 0)
+        {
+            visual.Place(art.At("talk",leave+CornerSeconds),x,y,scale,area,true);
             return;
         }
-        double walk = elapsed-PeekSeconds;
-        if (walk < WalkSeconds)
+        if (!decision.HasValue)
         {
-            visual.Place(art.At("walk",walk),Mix(area.Right+18*scale,x,walk/WalkSeconds),y,scale,area,true);
-            return;
+            decision = (Outcome.Later,DateTimeOffset.Now);
+            visual.Caption(null);
         }
-        if (!cornerSpeaking)
-        {
-            cornerSpeaking = true;
-            entered = time()-PeekSeconds-WalkSeconds;
-            visual.Caption(dialogue.Corner(kind));
-            walk = WalkSeconds;
-        }
-        double stay = walk-WalkSeconds;
-        if (stay < CornerSeconds)
-        {
-            visual.Place(art.At("talk",stay),x,y,scale,area,true);
-            return;
-        }
-        double leave = stay-CornerSeconds;
-        if (leave >= WalkSeconds) { Finish(Outcome.Later); return; }
-        if (visual.CurrentSpeech.Text != null) visual.Caption(null);
-        visual.Place(art.At("walk",leave),Mix(x,area.Right+60*scale,leave/WalkSeconds),y,scale,area,false);
+        bool left = x < area.Left + area.Width/2.0;
+        double edge = left ? area.Left-60*scale : area.Right+60*scale;
+        double duration = Math.Max(WalkSeconds,Math.Abs(edge-x)/(230*scale));
+        if (leave >= duration) { Finish(Outcome.Later); return; }
+        visual.Place(art.At("walk",leave),Mix(x,edge,leave/duration),y,scale,area,left);
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(cornerLeaveAt))]
+    private void ShowCornerPrompt(double now)
+    {
+        string confirm = kind == Reminder.Water ? "我现在就喝" : "我现在就休息";
+        visual.Caption(dialogue.Corner(kind),(confirm,ConfirmCorner));
+        cornerLeaveAt = now+CornerSeconds;
+    }
+
+    private void ConfirmCorner()
+    {
+        double now = time();
+        if (!Active || phase != Phase.Corner || interaction != Interaction.None ||
+            decision.HasValue || cornerLeaveAt is not double deadline || now >= deadline) return;
+        decision = (Outcome.Completed,DateTimeOffset.Now);
+        cornerLeaveAt = now;
+        visual.Caption(null);
     }
 
     internal void OnMouse(Native.RawMouse mouse)
@@ -177,7 +198,7 @@ internal sealed class PetScene : IDisposable
 
     internal void Interrupt()
     {
-        if (Active) Finish(Outcome.Interrupted);
+        if (Active) Finish(phase == Phase.Corner ? Outcome.Later : Outcome.Interrupted);
     }
 
     internal void Tick()
@@ -185,9 +206,16 @@ internal sealed class PetScene : IDisposable
         if (!Active) return;
         double now = time();
         double elapsed = now - entered;
+        double dt = Math.Min(0.055, now - last);
+        last = now;
+        if (interaction != Interaction.None)
+        {
+            TickInteraction(now,dt);
+            return;
+        }
         if (phase == Phase.Corner)
         {
-            DrawCorner(elapsed);
+            DrawCorner(now);
             return;
         }
         if (movingCursor || cursorVeil.Active || (phase == Phase.Reach && elapsed >= 0.64) || now >= nextScreenCheck)
@@ -199,13 +227,6 @@ internal sealed class PetScene : IDisposable
                 else StartCorner(full);
                 return;
             }
-        }
-        double dt = Math.Min(0.055, now - last);
-        last = now;
-        if (interaction != Interaction.None)
-        {
-            TickInteraction(now,dt);
-            return;
         }
         switch (phase)
         {
@@ -249,7 +270,11 @@ internal sealed class PetScene : IDisposable
                 if (elapsed >= QuietAfterCarry) Enter(Phase.Ask);
                 break;
             case Phase.Ask:
-                if (elapsed >= ResponseWindow) Choose(Outcome.Later);
+                if (elapsed >= ResponseWindow)
+                {
+                    decision = (Outcome.Later,DateTimeOffset.Now);
+                    Enter(Phase.Wave,unanswered:true);
+                }
                 break;
             case Phase.Wave:
                 if (elapsed >= 1.65) Enter(Phase.Leave);
@@ -289,7 +314,7 @@ internal sealed class PetScene : IDisposable
         visual.Place(frame,x,y,scale,area,phase == Phase.Leave && exitDirection < 0);
     }
 
-    private void Enter(Phase next)
+    private void Enter(Phase next,bool unanswered = false)
     {
         phase = next;
         entered = time();
@@ -297,7 +322,7 @@ internal sealed class PetScene : IDisposable
         switch (phase)
         {
             case Phase.Prompt:
-                visual.Caption(dialogue.First(kind,settings.Minutes(kind)),(confirm,() => Choose(Outcome.Completed)),
+                visual.Caption(followUp ? dialogue.FollowUp(kind) : dialogue.First(kind,settings.Minutes(kind)),(confirm,() => Choose(Outcome.Completed)),
                     ("稍后提醒",() => Choose(Outcome.Later)));
                 break;
             case Phase.Reach:
@@ -341,7 +366,7 @@ internal sealed class PetScene : IDisposable
                     ("真的，再忙一会儿",() => Choose(Outcome.Later)));
                 break;
             case Phase.Wave:
-                visual.Caption(dialogue.Farewell(kind));
+                visual.Caption(unanswered ? dialogue.NoResponse(kind) : dialogue.Farewell(kind));
                 break;
             case Phase.Thanks:
                 visual.Caption(dialogue.Accepted(kind));
@@ -406,7 +431,7 @@ internal sealed class PetScene : IDisposable
 
     private void HandlePointerClick(bool leftButton)
     {
-        if (!Active || phase == Phase.Corner || interaction != Interaction.None || time()-lastClick < 0.14) return;
+        if (!Active || interaction is Interaction.Pressed or Interaction.Lifted || (!leftButton && time()-lastClick < 0.14)) return;
         lastClick = time();
         Point pointer = pointerPosition();
         if (visual.HitsPet(pointer,IsCarrying))
@@ -419,14 +444,14 @@ internal sealed class PetScene : IDisposable
 
     internal void PetClicked()
     {
-        if (!Active || phase == Phase.Corner || interaction != Interaction.None) return;
+        if (!Active || interaction is Interaction.Pressed or Interaction.Lifted) return;
         SuspendForInteraction();
         StartTouch();
     }
 
     internal void BeginPetPress(Point pointer)
     {
-        if (!Active || phase == Phase.Corner || interaction != Interaction.None) return;
+        if (!Active || interaction is Interaction.Pressed or Interaction.Lifted) return;
         SuspendForInteraction();
         pressPoint = pointer;
         SetInteraction(Interaction.Pressed);
@@ -435,6 +460,8 @@ internal sealed class PetScene : IDisposable
 
     private void SuspendForInteraction()
     {
+        // Re-grabbing a falling or resting pet must keep the original reminder and clock.
+        if (interaction != Interaction.None) return;
         if (phase == Phase.Peek) Enter(Phase.Run);
         if (movingCursor)
         {
@@ -572,7 +599,23 @@ internal sealed class PetScene : IDisposable
     private void ResumeAfterInteraction(bool landed)
     {
         interaction = Interaction.None;
-        if (decision.HasValue || phase == Phase.Leave)
+        if (phase == Phase.Corner)
+        {
+            double now = time();
+            if (decision.HasValue)
+            {
+                visual.Caption(null);
+                cornerLeaveAt = now;
+            }
+            else if (cornerLeaveAt is null) ShowCornerPrompt(now);
+            else
+            {
+                cornerLeaveAt += now-pausedAt;
+                if (pausedSpeech is { } corner) visual.Caption(corner.Text,corner.Buttons);
+            }
+            DrawCorner(now);
+        }
+        else if (decision.HasValue || phase == Phase.Leave)
         {
             Enter(Phase.Leave);
         }

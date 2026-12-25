@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Point = System.Drawing.Point;
@@ -22,12 +23,12 @@ internal static class Verification
             TestLiftAndMask();
             var art = new Artwork();
             TestScene(art);
-            TestOverlays(app,art);
+            TestOverlays(app,art,report+".corner.png");
             var settings = new SettingsWindow(new(),art,_ => { },(_, _) => { });
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s passive fullscreen and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s fullscreen confirmation, timeout snooze and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -223,22 +224,86 @@ internal static class Verification
         full = System.Windows.Forms.Screen.FromPoint(origin);
         At(current+0.15);
         Is(PetScene.Phase.Corner);
-        scene.PetClicked();
-        scene.BeginPetPress(origin);
-        Require(scene.CurrentInteraction == PetScene.Interaction.None,"Corner ignores taps and drags.");
         At(current+1.5);
-        Require(scene.CurrentLine==null,"Walk in before caption.");
+        Require(scene.CurrentLine==null && !scene.HasChoices,"Walk in before caption.");
         At(current+0.36);
         At(current+4.99);
-        Require(scene.Active && scene.CurrentLine!=null,"Five full seconds after walking.");
+        Require(scene.Active && scene.CurrentLine!=null && scene.HasChoices,"Five full seconds after walking.");
         At(current+0.02);
-        Require(scene.Active && scene.CurrentLine==null,"Walk out after caption.");
+        Require(scene.Active && scene.CurrentLine==null && !scene.HasChoices,"Walk out after caption.");
         At(current+1.11);
-        Require(!scene.Active && completed==Outcome.Later,"Corner snoozes after leaving.");
+        Require(!scene.Active && completed==Outcome.Later && decidedAt.HasValue,"Corner snoozes from the end of the prompt.");
         Begin();
         Is(PetScene.Phase.Corner);
         At(1.86); At(6.87); At(8.0);
         Require(!scene.Active,"Full-screen start timed out.");
+
+        void Grab()
+        {
+            held = true;
+            scene.BeginPetPress(pointer);
+            At(current+0.20);
+            Require(scene.CurrentInteraction==PetScene.Interaction.Lifted && !scene.HasChoices,
+                $"Can grab during {scene.CurrentPhase}.");
+        }
+        void Drop()
+        {
+            held = false;
+            scene.OnMouse(new Native.RawMouse { Buttons = 2 });
+            Require(scene.CurrentInteraction==PetScene.Interaction.Dropping,"Release after re-grab.");
+        }
+        Begin();
+        At(1.86);
+        string? cornerLine = scene.CurrentLine;
+        At(3.86);
+        scene.PetClicked();
+        Grab(); Drop(); Grab(); Drop();
+        for (int i=0;i<120 && scene.CurrentInteraction==PetScene.Interaction.Dropping;i++) At(current+0.025);
+        Require(scene.CurrentInteraction==PetScene.Interaction.Landed,"Re-grab while lying down.");
+        Grab(); Drop();
+        for (int i=0;i<120 && scene.CurrentInteraction==PetScene.Interaction.Dropping;i++) At(current+0.025);
+        At(current+1.51);
+        Require(scene.CurrentInteraction==PetScene.Interaction.Recovering,"Re-grab while getting up.");
+        Grab();
+        pointer.Y = desktop.Bottom-18;
+        for (int i=0;i<12;i++) At(current+0.05);
+        Drop(); At(current+0.03);
+        Require(scene.CurrentInteraction==PetScene.Interaction.Settling,"Re-grab while settling.");
+        Grab(); Drop(); At(current+0.03); At(current+2.81);
+        Is(PetScene.Phase.Corner,true);
+        Require(scene.CurrentLine==cornerLine,"Nested re-grabs restore the exact original corner line.");
+        At(current+2.99);
+        Is(PetScene.Phase.Corner,true);
+        At(current+0.02);
+        Is(PetScene.Phase.Corner);
+        Grab(); Drop(); At(current+0.03); At(current+2.81);
+        Is(PetScene.Phase.Corner);
+        At(current+30);
+        Require(!scene.Active && completed==Outcome.Later,"Re-grabbing on departure cannot restart a reminder.");
+        foreach (double at in new[]{0.35,1.2})
+        {
+            Begin(); At(at); PickUpAndDrop(false);
+            Is(PetScene.Phase.Corner,true);
+        }
+        full = null;
+        ReachCarry();
+        scene.OnMouse(new Native.RawMouse { Buttons = 4 });
+        At(current+0.85);
+        Is(PetScene.Phase.Fall);
+        PickUpAndDrop(false);
+        Is(PetScene.Phase.Ask,true);
+        scene.Choose(Outcome.Completed);
+        Is(PetScene.Phase.Thanks);
+        PickUpAndDrop(false);
+        Is(PetScene.Phase.Leave);
+        PickUpAndDrop(false);
+        At(current+25);
+        Require(completed==Outcome.Completed,"Dragging during thanks and departure preserves completion.");
+        ReachPrompt();
+        scene.Choose(Outcome.Later);
+        full = System.Windows.Forms.Screen.FromPoint(origin);
+        At(current+0.2);
+        Require(!scene.Active && completed==Outcome.Later,"Entering fullscreen after a choice cannot ask again.");
         var sizes = Enumerable.Range(0,Artwork.PeekFrames).Select(i =>
         {
             var peek = art.Peek(i/24.0);
@@ -251,7 +316,7 @@ internal static class Verification
             sizes.Skip(8).SequenceEqual(sizes.Skip(8).OrderDescending()),"One peek only.");
     }
 
-    private static void TestOverlays(Application app,Artwork art)
+    private static void TestOverlays(Application app,Artwork art,string previewPath)
     {
         double now = 0;
         var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
@@ -259,25 +324,103 @@ internal static class Verification
         using var scene = new PetScene(art,_ => false,() => now,fullScreen:() => full);
         int[] Styles() => app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
             .Select(w => Native.GetWindowLong(new System.Windows.Interop.WindowInteropHelper(w).Handle,-20)).ToArray();
-        scene.Start(Reminder.Water,new(),true,true);
+        var config = new Preferences { SnoozeMinutes = 7 };
+        var schedule = new ReminderSchedule();
+        schedule.Apply(config,null,DateTimeOffset.Now);
+        DateTimeOffset? decidedAt = null;
+        scene.Finished += (kind,result,preview,at) =>
+        {
+            Require(!preview && at.HasValue,"Full-screen result has a decision time.");
+            decidedAt = at;
+            schedule.Finish(kind,result,config,DateTimeOffset.Now,at);
+        };
+        Button OnlyButton() => app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
+            .Select(w => w.Content).OfType<StackPanel>().Single().Children.OfType<Button>().Single();
+        scene.Start(Reminder.Water,config,false,true);
+        int moves=0, reorderings=0;
+        nint Observe(nint hwnd,int message,nint wParam,nint lParam,ref bool handled)
+        {
+            if (message==0x0046) // WM_WINDOWPOSCHANGING
+            {
+                int flags = System.Runtime.InteropServices.Marshal.ReadInt32(lParam,2*IntPtr.Size+16);
+                if ((flags & 2)==0) moves++;
+                if ((flags & 4)==0) reorderings++;
+            }
+            return 0;
+        }
+        var layers = app.Windows.OfType<Overlay>().Where(w => w.IsVisible)
+            .Select(w => (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(w)!).ToArray();
+        foreach (var layer in layers) layer.AddHook(Observe);
+        for (int i=0;i<60;i++) { now=0.76+i*0.018; scene.Tick(); }
+        foreach (var layer in layers) layer.RemoveHook(Observe);
+        Require(layers.Length==2 && moves>=60 && reorderings==0,"Walking moves the pet and shadow without reordering them.");
         now=1.86; scene.Tick();
-        var passive = Styles();
+        var corner = Styles();
         const int topmostNoActivate = 0x08000008;
-        Require(passive.Length==3 && passive.All(s => (s & (topmostNoActivate|32))==(topmostNoActivate|32)),
-            "All three corner windows must be topmost, non-activating and click-through.");
-        now = 8.6;
+        Require(corner.Length==4 && corner.All(s => (s & topmostNoActivate)==topmostNoActivate) &&
+            corner.Count(s => (s & 32)==0)==2,"Only the pet and corner button receive input without activation.");
+        var button = OnlyButton();
+        Require(Equals(button.Content,"我现在就喝"),"Single water confirmation.");
+        RenderCorner(app,screen,previewPath);
+        now += 2;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(scene.Active && Styles().Length==2 && !scene.HasChoices,"Confirmation dismisses the prompt immediately.");
+        now += 1.11; scene.Tick();
+        Require(!scene.Active && decidedAt.HasValue && schedule.Due(Reminder.Water)==decidedAt.Value.AddMinutes(config.WaterMinutes),
+            "Confirmation starts the normal water interval.");
+        scene.Start(Reminder.Water,config,false,false);
+        now += 1.86; scene.Tick();
+        button = OnlyButton();
+        now += 5;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         scene.Tick();
+        Require(scene.Active && Styles().Length==2,"A click at the deadline cannot revive the prompt.");
+        now += 1.11; scene.Tick();
         Require(Styles().Length==0,"Corner windows hidden after timeout.");
+        Require(decidedAt.HasValue && schedule.IsSnoozed(Reminder.Water) && !schedule.IsSnoozed(Reminder.Break) &&
+            schedule.Due(Reminder.Water)==decidedAt.Value.AddMinutes(7),
+            "Timeout uses the configured snooze interval.");
+        scene.Start(Reminder.Break,config,false,false);
+        now += 1.86; scene.Tick();
+        Require(Equals(OnlyButton().Content,"我现在就休息"),"Single break confirmation.");
+        scene.Stop();
         full = null;
-        scene.Start(Reminder.Water,new(),true,false);
+        scene.Start(Reminder.Water,config,true,false,schedule.IsSnoozed(Reminder.Water));
         now += Artwork.PeekDuration+0.01; scene.Tick();
         now += 0.93;
         scene.Tick();
         now += 0.40;
         scene.Tick();
         var active = Styles();
+        Require(scene.CurrentLine!.Contains("喝点水") && !scene.CurrentLine.Contains("45"),"No false elapsed time on a follow-up.");
         Require(active.Length==4 && active.All(s => (s & topmostNoActivate)==topmostNoActivate) &&
             active.Count(s => (s & 32)==0)==2,"Only pet and buttons receive pointer input in normal mode.");
+    }
+
+    // Render only the app's own four layers, never the contents of the user's desktop.
+    private static void RenderCorner(Application app,System.Windows.Forms.Screen screen,string path)
+    {
+        const int width=210, height=236;
+        var image = new DrawingVisual();
+        double scale = Native.Scale(screen);
+        using (var painter = image.RenderOpen())
+        {
+            painter.DrawRectangle(Ui.Brush("#EAF0FF"),null,new Rect(0,0,width,height));
+            foreach (var w in app.Windows.OfType<Overlay>().Where(w=>w.IsVisible))
+            {
+                w.UpdateLayout();
+                var origin = w.PointToScreen(default);
+                var box = new Rect(width+(origin.X-screen.Bounds.Right)/scale,height+(origin.Y-screen.Bounds.Bottom)/scale,w.ActualWidth,w.ActualHeight);
+                var brush = new VisualBrush(w) { ViewboxUnits=BrushMappingMode.Absolute, Viewbox=new Rect(0,0,w.ActualWidth,w.ActualHeight) };
+                painter.DrawRectangle(brush,null,box);
+            }
+        }
+        var bitmap = new RenderTargetBitmap(width*2,height*2,192,192,PixelFormats.Pbgra32);
+        bitmap.Render(image);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
     }
 
     private static void TestLandings()
@@ -414,8 +557,11 @@ internal static class Verification
         schedule.Apply(config,null,now);
         Require(schedule.Next(now.AddMinutes(44)) is null,"No premature reminders.");
         Require(schedule.Next(now.AddMinutes(45)) == Reminder.Water,"Independent water schedule.");
-        schedule.Finish(Reminder.Water,10,now.AddMinutes(45).AddSeconds(8),now.AddMinutes(45));
+        schedule.Finish(Reminder.Water,Outcome.Later,config,now.AddMinutes(45).AddSeconds(8),now.AddMinutes(45));
         Require(schedule.Due(Reminder.Water) == now.AddMinutes(55),"Snooze starts when the choice is made, even if the exit animation finishes later.");
+        Require(schedule.Next(now.AddMinutes(55))==Reminder.Water && schedule.IsSnoozed(Reminder.Water),"Snoozed reminder returns.");
+        schedule.Finish(Reminder.Water,Outcome.Completed,config,now.AddMinutes(55));
+        Require(!schedule.IsSnoozed(Reminder.Water) && schedule.Due(Reminder.Water)==now.AddMinutes(100),"Completion clears the follow-up.");
         schedule.Pause(now.AddMinutes(48));
         Require(schedule.Next(now.AddMinutes(70)) is null,"Paused alerts.");
         Require(StartupRegistration.ForExecutable(@"C:\Portable Apps\吱吱小歇.exe") ==
@@ -442,6 +588,17 @@ internal static class Verification
             .Concat(Enumerable.Range(0,7).Select(_ => dialogue.LiftLine(true)))
             .Concat(Enumerable.Range(0,5).Select(_ => dialogue.LandedLine())).ToArray();
         Require(liftLines.Distinct().Count() == 19,"Lift, dizzy and landing lines vary without repeats.");
+        foreach (Reminder kind in Enum.GetValues<Reminder>())
+        {
+            bool water = kind==Reminder.Water;
+            var cornerLines = Enumerable.Range(0,8).Select(_=>dialogue.Corner(kind)).ToArray();
+            Require(cornerLines.Distinct().Count()==8 && cornerLines.All(s=>s.Length<=8 && s.Contains('水')==water),
+                "Every corner line is short and matches the action.");
+            var replies = Enumerable.Range(0,16).SelectMany(_=>new[]{dialogue.Urge(kind),dialogue.Question(kind),dialogue.Farewell(kind)})
+                .Concat(Enumerable.Range(0,3).SelectMany(_=>new[]{dialogue.NoResponse(kind),dialogue.FollowUp(kind)}));
+            Require(replies.All(s=>s.Contains(water ? "喝点水" : "休息一下") &&
+                !s.Contains("一下一下") && !s.Contains("你的指针")),"Replies match the current reminder in both pointer modes.");
+        }
     }
 
     private static void RenderSettings(Window settings,string path)

@@ -4,12 +4,24 @@
 
 吱吱是一只常驻 Windows 系统托盘的蓝色像素小鼠。到了休息或喝水时间，它会从屏幕边缘跑到鼠标附近，提醒你起身走走，或给自己倒杯水。
 
-**[下载 v3.1 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.1/ZhizhiBreak-v3.1-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.1)
+**[下载 v3.2 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.2/ZhizhiBreak-v3.2-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.2)
 
-## v3.1 更新
+## v3.2 更新
+
+<img src="docs/fullscreen-v3.2.png" alt="全屏喝水提醒，只有一个我现在就喝按钮" width="210" align="right">
+
+全屏看视频或玩游戏时，吱吱会从右侧探头，走到右下角，停下来等你 **5 秒**。喝水时只有「我现在就喝」，休息时只有「我现在就休息」。点一下，它就走了，下次按正常间隔再来。没点就按设置里的「稍后提醒」再来。全屏时吱吱不会抢鼠标。
+
+说话、下落、趴着、起身，甚至走到屏幕边缘时，都能按住它再拖走。互动时倒计时暂停，放下后接着刚才的提醒。已经选过的答案会保留。
+
+这版还缩短了全屏台词，区分了稍后回访和初次提醒，修复了移动时阴影反复盖到吱吱上面引起的闪烁。
+
+<br clear="right">
+
+## 其他功能
 
 - 吱吱从屏幕边缘轻轻探一次头，停一下，再跑向鼠标。整个探头动作只用 0.75 秒，普通和全屏提醒都去掉了扒边的爪子。
-- 浏览器最大化时保持普通提醒。视频或游戏全屏时，吱吱从右侧探头，走到右下角，气泡完整显示 5 秒后再走出去。提醒不接收点击，不移动指针，也不弹按钮。之后按「稍后提醒」的间隔再来。
+- 浏览器最大化时保持普通提醒。全屏时只有吱吱和按钮可以点击，文字气泡和阴影不拦截点击。
 - 松手位置在屏幕底部四分之一内，动作轻缓时，吱吱会屈膝、轻弹一下再站稳。放得特别轻时还会说一句感谢。高处松手或快速甩出仍会摔倒。
 - 每组台词独立抽取，用完一轮再重复。抽取进度保存在 `%LOCALAPPDATA%\PixelMouse\dialogue.json`，重启后继续。删除此文件可重置台词进度。
 - 全屏识别结合前台客户区、窗口样式与 Windows 通知状态。自绘窗口和特殊覆盖层可能影响判断。提醒窗口会定期恢复置顶，不抢键盘焦点。独占全屏、受保护画面和 Windows 安全桌面可能无法显示普通桌宠窗口。

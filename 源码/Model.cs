@@ -99,6 +99,8 @@ internal static class PreferenceFile
 internal sealed class ReminderSchedule
 {
     private readonly Dictionary<Reminder, DateTimeOffset> due = new();
+    private readonly HashSet<Reminder> snoozed = new();
+    internal bool IsSnoozed(Reminder kind) => snoozed.Contains(kind);
     private DateTimeOffset readyAt;
     internal DateTimeOffset PauseUntil { get; private set; }
 
@@ -106,9 +108,11 @@ internal sealed class ReminderSchedule
     {
         foreach (Reminder kind in Enum.GetValues<Reminder>())
         {
+            if (current.Enabled(kind) && previous is not null && previous.Enabled(kind) &&
+                current.Minutes(kind) == previous.Minutes(kind)) continue;
+            snoozed.Remove(kind);
             if (!current.Enabled(kind)) due.Remove(kind);
-            else if (previous is null || !previous.Enabled(kind) || current.Minutes(kind) != previous.Minutes(kind))
-                due[kind] = now.AddMinutes(current.Minutes(kind));
+            else due[kind] = now.AddMinutes(current.Minutes(kind));
         }
     }
 
@@ -121,16 +125,26 @@ internal sealed class ReminderSchedule
 
     internal DateTimeOffset? Due(Reminder kind) => due.TryGetValue(kind, out var time) ? time : null;
 
-    internal void Finish(Reminder kind, int minutes, DateTimeOffset now, DateTimeOffset? decisionTime = null)
+    internal void Finish(Reminder kind, Outcome result, Preferences preferences, DateTimeOffset now, DateTimeOffset? decisionTime = null)
     {
-        if (due.ContainsKey(kind)) due[kind] = (decisionTime ?? now).AddMinutes(minutes);
+        int minutes = result == Outcome.Later ? preferences.SnoozeMinutes : preferences.Minutes(kind);
+        if (due.ContainsKey(kind))
+        {
+            due[kind] = (decisionTime ?? now).AddMinutes(minutes);
+            if (result == Outcome.Later) snoozed.Add(kind);
+            else snoozed.Remove(kind);
+        }
         readyAt = now.AddSeconds(15);
     }
 
     internal void ResumeDevice(Preferences preferences, DateTimeOffset now)
     {
         foreach (Reminder kind in due.Keys.ToArray())
-            if (due[kind] <= now) due[kind] = now.AddMinutes(preferences.Minutes(kind));
+            if (due[kind] <= now)
+            {
+                snoozed.Remove(kind);
+                due[kind] = now.AddMinutes(preferences.Minutes(kind));
+            }
     }
 
     internal void Pause(DateTimeOffset now)
@@ -362,11 +376,11 @@ internal sealed class Dialogue
     private static readonly string[] Push =
     {
         "真的真的该{0}啦！", "我抱稳啦。现在可以去{0}了吗？", "吱吱再请求一次，去{0}吧～",
-        "看我跳了两下！你也去{0}一下好不好？", "就借你一小会儿，先去{0}吧。",
+        "看我蹦一蹦！你也去{0}好不好？", "就借你一小会儿，先去{0}吧。",
         "抓到箭头啦！等你{0}回来，我再向你打招呼。", "我都跑过来了，给自己留点时间{0}吧！",
         "认真请求一次：去{0}，好吗？",
-        "我就再提醒这一回。手上的事放一放，去{0}吧。",
-        "你的指针在我怀里呢。趁这会儿{0}，好不好？",
+        "手上的事放一放，去{0}吧。",
+        "我抱着小箭头呢。趁这会儿{0}，好不好？",
         "还在忙呀？等这一小段做完，咱们就{0}。",
         "我轻轻催一下。刚才太专心的话，现在记得{0}哦。",
         "给自己留个小空档吧。先{0}，回来我们再继续。",
@@ -377,20 +391,20 @@ internal sealed class Dialogue
     private static readonly string[] Ask =
     {
         "唔……现在真的不能{0}吗？", "哎呀。真的要等忙完再{0}吗？", "我坐好啦。你真的先不{0}吗？",
-        "那……是等会儿再{0}吗？", "吱吱再问一遍，真的现在不{0}吗？", "我拍拍灰。你确定先忙，等会儿再{0}？",
+        "那……是等会儿再{0}吗？", "吱吱再问一遍，真的现在不{0}吗？", "想先忙完，再{0}吗？",
         "欸……就一小会儿，也不能去{0}吗？", "好吧，我先听你说。现在真的不去{0}吗？",
         "我坐这里问最后一次。你想等会儿再{0}吗？",
-        "我把指针还你啦。现在去{0}，还是再忙一小会儿？",
+        "小箭头放下啦。现在去{0}，还是再忙一小会儿？",
         "手上的事还差一点吗？那要我等会儿再叫你{0}吗？",
         "我听你的。现在就{0}，还是把提醒往后挪一挪？",
         "吱吱安静一小会儿了。现在方便{0}了吗？",
         "你还想先做完这一段？好呀。咱们等会儿再{0}？",
-        "我只问这一次啦。要不要现在{0}，给手放个假？",
+        "要不要现在{0}，给手放个假？",
         "我把路让开啦。现在去{0}，还是我稍后再来？"
     };
     private static readonly string[] Bye =
     {
-        "好吧……忙完记得起来走走，也多喝点水。注意身体，加油呀！", "那我先走啦。等手头这件事忙完，记得{0}哦。",
+        "好呀，我过会儿再来提醒你{0}。", "那我先走啦。等手头这件事忙完，记得{0}哦。",
         "明白啦，我去边上等。你等会儿也记得{0}。", "好，那我慢慢回去啦。忙完了记得{0}，别忘了自己。",
         "那你先加油！做完这一段，记得{0}。", "我把路让出来啦。等你忙完，去{0}就好。",
         "好吧……我先回窝。工作忙完了，也给自己留点时间{0}哦。", "收到。下次碰面前，抽空{0}吧。加油！",
@@ -405,24 +419,12 @@ internal sealed class Dialogue
     };
     private static readonly string[] Petted =
     {
-        "怎么了？要我陪你吗？好啊，我回小窝陪你一起舒舒服服地休息～",
-        "怎么了？别摸我啦，赶紧休息一下吧～～",
-        "吱？我在呢。你先伸个懒腰，我回窝等你。",
-        "收到一个摸摸！现在也给肩膀放个小假吧。",
-        "是要我陪你坐一会儿吗？好呀。你先把杯子拿过来。",
-        "被你发现啦。好吧，吱吱陪你歇一会儿，手也歇一会儿哦。",
-        "叫我呀？慢慢来。先喝口水，我就在小窝里。",
-        "摸一下就够啦！再摸的话，轮到我监督你伸懒腰了。",
-        "你忙了这么久，我来陪你歇一歇。等会儿见～",
-        "别担心，我回小窝也能陪着你。现在轮到你歇一会儿啦。",
-        "吱？是叫我吗？我在这儿。咱们一起停一小会儿吧。",
-        "你摸到我的小耳朵啦。好了，现在把肩膀往下放一放。",
-        "嘿嘿，收到。吱吱回去歇脚，你也让眼睛看看远处吧。",
-        "忙累啦？我陪你安静几秒，什么都不用做。",
-        "嘘，别挠我痒痒。我正准备回窝，你也去伸个懒腰吧。",
-        "要陪伴的话，吱吱有空。咱们先一起喝两口水吧。",
-        "我转过来啦。你不用一直撑着，停一会儿也挺好。",
-        "击掌就免啦，我的爪子太小。你摸一下，我就乖乖回窝歇着。"
+        "吱？叫我呀？", "嘿嘿，有点痒～", "再摸一下？",
+        "收到一个摸摸！", "你也发现我啦。", "我的耳朵软不软？",
+        "嗯，我在听呢。", "别挠啦，要笑出声了！", "陪你待一会儿～",
+        "吱！看这边。", "让我也看看你。", "摸到我的小耳朵啦！",
+        "嘿嘿，喜欢这样。", "我陪你安静几秒。", "嘘，胡须有点痒。",
+        "你手好暖呀。", "我转过来啦。", "小爪子跟你击个掌！"
     };
     private static readonly string[] PickedUp =
     {
@@ -462,11 +464,16 @@ internal sealed class Dialogue
     };
     internal string GentleLine() => Choose("gentle",Gentle);
     internal string Corner(Reminder kind) => kind == Reminder.Break
-        ? Choose("cornerBreak",["该歇一歇啦，松松肩吧～","有空就站起来走两步呀！","眨眨眼，看看远处吧。","吱！别忘了伸个懒腰～","坐了好久啦，起来活动一下吧。","忙完这段，记得起来走走哦。","让眼睛也休息一会儿吧～","有个小空当？站起来伸伸腰！"])
-        : Choose("cornerWater",["水杯在旁边吗？喝一口吧！","吱！到喝水时间啦～","趁这个空当，抿两口水吧。","记得给杯子续点水呀～","忙完这一段，喝点水吧！","来，和吱吱一起喝口水。","别让水杯等太久啦～","小小提醒，喝两口水呀！"]);
+        ? Choose("cornerBreak",["该歇一歇啦～","起来走两步吧！","看看远处吧。","伸个懒腰吧～","松松肩吧！","站起来走走呀。","让眼睛歇会儿～","一起伸伸腰？"])
+        : Choose("cornerWater",["喝口水吧！","喝水时间到～","抿两口水吧。","来，喝点水呀！","记得喝水哦～","一起喝口水？","该喝水啦！","喝两口水吧～"]);
     internal string Accepted(Reminder kind) => kind == Reminder.Break
         ? Choose("yesBreak",["好耶！起来伸个懒腰吧～","走，咱们一起松松肩！","我看家，你去走走吧！","好呀，咱们都歇会儿～","去窗边看看吧，等你回来！","这就对啦，慢慢伸个腰～"])
-        : Choose("yesWater",["好耶！记得慢慢喝～","干杯！我也喝一口。","带上杯子，出发！","好呀，小口小口喝～","我在这儿等你接水回来！","咕嘟咕嘟，喝水快乐！"]);
+        : Choose("yesWater",["好耶！记得慢慢喝～","干杯！我也喝一口。","带上杯子，出发！","好呀，小口小口喝～","好，我先回窝啦！","咕嘟咕嘟，喝水快乐！"]);
+
+    internal string FollowUp(Reminder kind) => Line("followUp",kind,
+        ["吱吱又来啦，现在方便{0}吗？","这会儿能{0}了吗？","还记得吗？咱们该{0}啦～"]);
+    internal string NoResponse(Reminder kind) => Line("noResponse",kind,
+        ["那我待会儿再来提醒你{0}。","我先走啦，过会儿再来叫你{0}。","先不打扰啦，待会儿记得{0}哦。"]);
 
     internal string First(Reminder kind, int minutes)
     {
