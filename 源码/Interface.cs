@@ -432,7 +432,7 @@ internal sealed class SettingsWindow : Window
 
         var cursor = new StackPanel();
         cursor.Children.Add(realCursor);
-        var info = Ui.Text("吱吱抱住时只显示像素箭头，10 秒后松手。大幅来回甩、点击箭头或按 Esc 可提前挣脱。",12,Ui.Muted);
+        var info = Ui.Text("吱吱抱住鼠标时，单击左键就能甩开它。也可以大幅来回甩、按 Esc，或等它 10 秒后松手。",12,Ui.Muted);
         info.Margin = new Thickness(0,8,0,10);
         cursor.Children.Add(info);
         cursor.Children.Add(Ui.Button("试一下真抢鼠标", () =>

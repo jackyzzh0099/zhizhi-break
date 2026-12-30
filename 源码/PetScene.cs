@@ -47,6 +47,7 @@ internal sealed class PetScene : IDisposable
     private double scale, x, y, entered, last, fromX, fromY, targetX, targetY;
     private double cursorX, cursorY;
     private double lastClick;
+    private bool escapePressHeld;
     private int exitDirection;
     private Point lastCursor;
     private bool preview, wantsReal, movingCursor, previousEscape, previousClick, followUp;
@@ -172,6 +173,7 @@ internal sealed class PetScene : IDisposable
 
     internal void OnMouse(Native.RawMouse mouse)
     {
+        if ((mouse.Buttons & 0x0002) != 0) escapePressHeld = false;
         if ((mouse.Buttons & 0x0002) != 0 && interaction is (Interaction.Pressed or Interaction.Lifted))
         {
             ReleasePetPress();
@@ -190,6 +192,7 @@ internal sealed class PetScene : IDisposable
     internal void Stop()
     {
         timer.Stop();
+        escapePressHeld = false;
         interaction = Interaction.None;
         pausedSpeech = null;
         ReleasePointer();
@@ -204,6 +207,7 @@ internal sealed class PetScene : IDisposable
     internal void Tick()
     {
         if (!Active) return;
+        if (escapePressHeld && !keyPressed(0x01)) escapePressHeld = false;
         double now = time();
         double elapsed = now - entered;
         double dt = Math.Min(0.055, now - last);
@@ -429,10 +433,19 @@ internal sealed class PetScene : IDisposable
         }
     }
 
-    private void HandlePointerClick(bool leftButton)
+    internal void HandlePointerClick(bool leftButton)
     {
         if (!Active || interaction is Interaction.Pressed or Interaction.Lifted || (!leftButton && time()-lastClick < 0.14)) return;
+        // Raw input, the overlay and polling can all report the same press.
+        // Consume it until release so the falling pet isn't immediately picked up.
+        if (leftButton && escapePressHeld) return;
         lastClick = time();
+        if (leftButton && IsCarrying)
+        {
+            escapePressHeld = true;
+            EscapeCarry();
+            return;
+        }
         Point pointer = pointerPosition();
         if (visual.HitsPet(pointer,IsCarrying))
         {

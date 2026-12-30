@@ -28,7 +28,7 @@ internal static class Verification
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s fullscreen confirmation, timeout snooze and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: left-click escape (raw, window, polling), duplicate press suppression, real cursor mask release, native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s fullscreen confirmation, timeout snooze and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -157,11 +157,47 @@ internal static class Verification
         Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"A running pet reacts to a tap.");
         At(4.32);
         Is(PetScene.Phase.Run);
+        // Aim at the head, outside the arrow, on the first carry frame.
+        double scale = Native.Scale(System.Windows.Forms.Screen.FromPoint(origin));
+        var carry = art.At("carry_hop",0);
+        var head = new Point(origin.X-(int)Math.Round(12*scale),
+            origin.Y+(int)Math.Round((43+70-carry.AnchorY)*scale));
         ReachCarry();
-        scene.PetClicked();
-        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"Virtual carrying pauses on a tap.");
+        pointer = head;
+        scene.OnMouse(new Native.RawMouse { Buttons = 4 });
+        Require(scene.CurrentInteraction == PetScene.Interaction.Touch,"Right click on the carrying pet still pets it.");
         At(12.30);
         Is(PetScene.Phase.Carry);
+
+        foreach (var source in new[] { "raw", "window", "poll" })
+        {
+            ReachCarry();
+            pointer = head;
+            held = true;
+            if (source == "raw") scene.OnMouse(new Native.RawMouse { Buttons = 1 });
+            else if (source == "window") scene.HandlePointerClick(true);
+            else At(current+0.01);
+            Is(PetScene.Phase.Fall);
+            // Windows can also deliver the same press to the sprite window.
+            scene.HandlePointerClick(true);
+            At(current+0.25);
+            held = false;
+            scene.OnMouse(new Native.RawMouse { Buttons = 2 });
+            Require(scene.CurrentInteraction == PetScene.Interaction.None,$"{source}: escape must not pet or lift.");
+            At(current+2.0);
+            Is(PetScene.Phase.Recover);
+            At(current+0.51);
+            Is(PetScene.Phase.Ask,true);
+        }
+
+        ReachCarry();
+        pointer = head;
+        scene.OnMouse(new Native.RawMouse { Buttons = 1 });
+        scene.OnMouse(new Native.RawMouse { Buttons = 2 });
+        held = true;
+        scene.HandlePointerClick(true);
+        At(current+0.20);
+        Require(scene.CurrentInteraction==PetScene.Interaction.Lifted,"A new press can lift the falling pet immediately.");
 
         ReachPrompt();
         var originalPrompt = scene.CurrentLine;
@@ -395,6 +431,25 @@ internal static class Verification
         Require(scene.CurrentLine!.Contains("喝点水") && !scene.CurrentLine.Contains("45"),"No false elapsed time on a follow-up.");
         Require(active.Length==4 && active.All(s => (s & topmostNoActivate)==topmostNoActivate) &&
             active.Count(s => (s & 32)==0)==2,"Only pet and buttons receive pointer input in normal mode.");
+        scene.Stop();
+
+        // Enter real carry and escape before the first cursor movement.
+        var center = new Point(screen.Bounds.Left+screen.Bounds.Width/2,screen.Bounds.Top+screen.Bounds.Height/2);
+        using var real = new PetScene(art,_ => false,() => now,pointerPosition:() => center,fullScreen:() => null);
+        real.Start(Reminder.Water,config,true,true);
+        foreach (double step in new[] { Artwork.PeekDuration+0.01, 0.93, 0.40, 6.01, 0.65 })
+        {
+            now += step;
+            real.Tick();
+        }
+        Require(real.IsCarrying && Styles().Length==4,"Real carry shows the local cursor mask.");
+        real.OnMouse(new Native.RawMouse { Buttons = 1 });
+        real.HandlePointerClick(true);
+        real.OnMouse(new Native.RawMouse { Buttons = 2 });
+        now += 0.36;
+        real.Tick();
+        Require(real.CurrentPhase==PetScene.Phase.Fall && real.CurrentInteraction==PetScene.Interaction.None &&
+            Styles().Length==2,"Left click in real carry releases the cursor mask on landing.");
     }
 
     // Render only the app's own four layers, never the contents of the user's desktop.
