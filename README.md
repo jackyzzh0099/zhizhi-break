@@ -4,7 +4,13 @@
 
 吱吱是一只常驻 Windows 系统托盘的蓝色像素小鼠。到了休息或喝水时间，它会从屏幕边缘跑到鼠标附近，提醒你起身走走，或给自己倒杯水。
 
-**[下载 v3.2.1 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.2.1/ZhizhiBreak-v3.2.1-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.2.1)
+**[下载 v3.3.0 · Windows 11 x64 便携包](https://github.com/jackyzzh0099/zhizhi-break/releases/download/zhizhi-break-v3.3.0/ZhizhiBreak-v3.3.0-win-x64.zip)** ｜ [查看发布说明](https://github.com/jackyzzh0099/zhizhi-break/releases/tag/zhizhi-break-v3.3.0)
+
+## v3.3.0 · 吱吱会自己更新了
+
+还在用 v3.2.1 或更早的版本？请先手动升级到这一版。以后吱吱会从 GitHub 自动下载新的正式版，退出时安装。也可以在设置里点 **检查更新**，下载好后点 **立即重启更新**。
+
+<img src="docs/settings-v3.3.0.png" alt="设置页下方新增自动更新开关和检查更新按钮" width="360">
 
 ## v3.2.1 · 单击左键，甩开吱吱
 
@@ -45,6 +51,17 @@
 4. 从旧版升级时，先右键旧版托盘图标并选择 **退出**，再打开新版。原有的提醒间隔会继续使用。
 
 本版是面向 **Windows 11 x64** 的免安装便携包，程序未做代码签名。
+
+## 自动更新（从 v3.3.0 起）
+
+旧版用户需要先手动升级一次。请把便携包解压到有写入权限的独立文件夹，保留原来的文件名和 `runtime` 目录。
+
+- 吱吱默认在启动 10 秒后检查更新，之后每 12 小时检查一次。唯一来源是[官方仓库的最新正式 Release](https://github.com/jackyzzh0099/zhizhi-break/releases/latest)。提交代码、单独推送标签、草稿和预发布都不会触发升级。
+- 发现更高版本后，吱吱会在后台下载并校验便携包。从托盘选择 **退出** 时自动安装。想马上用新版，可以先保存设置，再点 **立即重启更新**。
+- 开机自启动进入托盘后的前两分钟内，如果更新已就绪、未打开过设置、没有全屏应用、提醒或暂停，吱吱会自动重启安装。仅关闭设置窗口时仍会留在托盘。
+- 取消勾选 **自动更新** 并保存即可关闭后台检查和自动安装。仍可在设置页或托盘菜单点 **检查更新**，手动下载并选择是否重启。更新不会修改提醒设置和台词进度。
+
+发布新版时，请沿用 `zhizhi-break-v3.3.0` 和 `ZhizhiBreak-v3.3.0-win-x64.zip` 的命名格式，将版本号替换成实际版本。请将该版本设为最新正式 Release，保留便携包根目录结构和更新程序入口。应用会检查 GitHub 提供的文件大小、SHA-256 以及包内 `PixelMouse.dll` 的版本。校验失败时保留原版。
 
 ## 使用吱吱
 

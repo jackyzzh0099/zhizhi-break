@@ -23,6 +23,7 @@ internal sealed record Preferences
     public int WaterMinutes { get; init; } = 45;
     public int SnoozeMinutes { get; init; } = 10;
     public bool RealCursor { get; init; }
+    public bool AutoUpdate { get; init; } = true;
     [JsonIgnore] public bool StartWithWindows { get; init; }
 
     internal int Minutes(Reminder kind) => kind == Reminder.Break ? BreakMinutes : WaterMinutes;

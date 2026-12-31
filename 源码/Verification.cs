@@ -1,6 +1,9 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -16,6 +19,7 @@ internal static class Verification
     {
         try
         {
+            TestUpdates();
             TestRules();
             TestHistory();
             TestLandings();
@@ -24,11 +28,12 @@ internal static class Verification
             var art = new Artwork();
             TestScene(art);
             TestOverlays(app,art,report+".corner.png");
-            var settings = new SettingsWindow(new(),art,_ => { },(_, _) => { });
+            var settings = new SettingsWindow(new(),art,_ => { },(_, _) => { },() => { });
+            settings.UpdateState("从 GitHub 下载正式版，退出时安装。",false,false);
             settings.Status("下次休息 19:20    ·    下次喝水 19:05");
             RenderSettings(settings,report + ".png");
             settings.Close();
-            File.WriteAllText(report,"PASS: left-click escape (raw, window, polling), duplicate press suppression, real cursor mask release, native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s fullscreen confirmation, timeout snooze and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
+            File.WriteAllText(report,"PASS: official stable release selection, package integrity, path checks, portable replacement and rollback, left-click escape (raw, window, polling), duplicate press suppression, real cursor mask release, native topmost/no-activate/pass-through styles and interactive restoration, single head-only peek and walk, 5s fullscreen confirmation, timeout snooze and mid-reminder transitions, cross-restart shuffle and damaged history, 24 tender replies, velocity and height thresholds, gentle landing and resume, local cursor mask bounds, tap and drag return to the suspended reminder, finished reminders depart, lifting counter-swing, momentum and stationary dropping, bounded landings, snooze and prior timer behavior, 19 varied lift/landing lines, artwork and settings render.");
             app.Shutdown(0);
         }
         catch (Exception error)
@@ -36,6 +41,75 @@ internal static class Verification
             File.WriteAllText(report,error.ToString());
             app.Shutdown(1);
         }
+    }
+
+    private static void TestUpdates()
+    {
+        Require(JsonSerializer.Deserialize<Preferences>("{}")!.AutoUpdate &&
+            !JsonSerializer.Deserialize<Preferences>("{\"AutoUpdate\":false}")!.AutoUpdate,"Auto-update preferences.");
+        var current = new Version(3,2,1);
+        byte[] bytes = [1,2,3];
+        string digest = "sha256:" + Convert.ToHexString(SHA256.HashData(bytes));
+        GitHubRelease? Read(string number, bool draft = false, bool preview = false, string? url = null, string? hash = null)
+        {
+            string tag = "zhizhi-break-v" + number;
+            string name = $"ZhizhiBreak-v{number}-win-x64.zip";
+            return GitHubRelease.Parse(JsonSerializer.Serialize(new
+            {
+                tag_name = tag, draft, prerelease = preview,
+                assets = new[] { new { name, size = bytes.Length, state = "uploaded", digest = hash ?? digest,
+                    browser_download_url = url ?? $"https://github.com/jackyzzh0099/zhizhi-break/releases/download/{tag}/{name}" } }
+            }),current);
+        }
+        static void Reject(Action attempt)
+        {
+            try { attempt(); }
+            catch (InvalidDataException) { return; }
+            throw new InvalidOperationException("Unsafe update accepted.");
+        }
+        Require(Read("3.2.1") == null && Read("3.2") == null && Read("3.3",draft:true) == null &&
+            Read("4.0",preview:true) == null && Read("3.10")?.Version == new Version(3,10,0),"Stable releases only.");
+        Reject(() => Read("3.3.0-beta"));
+        Reject(() => Read("3.3",url:"https://github.com/other/repo/releases/download/v3.3/file.zip"));
+        Reject(() => Read("3.3",hash:""));
+        Reject(() => GitHubRelease.AssetRedirect(new Uri("https://release-assets.githubusercontent.com.example.org/")));
+        var release = Read("3.2.2")!;
+        void CheckBytes(byte[] contents) => release.CopyVerified(new MemoryStream(contents),Stream.Null,
+            new Progress<int>(),default).GetAwaiter().GetResult();
+        CheckBytes(bytes);
+        Reject(() => CheckBytes([1,2,4]));
+        Reject(() => CheckBytes([1,2]));
+        Reject(() => CheckBytes([1,2,3,4]));
+
+        string root = Directory.CreateTempSubdirectory("PixelMouse-test-").FullName;
+        try
+        {
+            using var zip = new MemoryStream();
+            using (var archive = new ZipArchive(zip,ZipArchiveMode.Create,true)) archive.CreateEntry("runtime/../outside");
+            Reject(() => PortableUpdate.Extract(zip,root,current));
+            string incoming = Path.Combine(root,"incoming"), backup = Path.Combine(root,"backup");
+            string[] files = [PortableUpdate.Exe,"PixelMouse.dll","PixelMouse.deps.json","PixelMouse.runtimeconfig.json",
+                "使用说明.txt","runtime/test.dll"];
+            foreach (string folder in new[] { root,incoming })
+            {
+                Directory.CreateDirectory(Path.Combine(folder,"runtime"));
+                foreach (var name in files) File.WriteAllText(Path.Combine(folder,name),folder);
+            }
+            File.WriteAllText(Path.Combine(root,"mine.txt"),"keep");
+            bool Matches(string value) => files.All(file => File.ReadAllText(Path.Combine(root,file)) == value);
+            using (var locked = File.Open(Path.Combine(root,PortableUpdate.Exe),FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                try { PortableUpdate.Replace(root,incoming,backup,() => { }); }
+                catch (IOException) { }
+            }
+            Require(Matches(root),"Locked executable must roll back the runtime and all files.");
+            try { PortableUpdate.Replace(root,incoming,backup,() => throw new IOException()); }
+            catch (IOException) { }
+            Require(Matches(root),"Restore previous package on launch failure.");
+            PortableUpdate.Replace(root,incoming,backup,() => { });
+            Require(Matches(incoming) && File.ReadAllText(Path.Combine(root,"mine.txt")) == "keep","Portable update.");
+        }
+        finally { Directory.Delete(root,true); }
     }
 
     private static void TestScene(Artwork art)
@@ -659,7 +733,7 @@ internal static class Verification
     private static void RenderSettings(Window settings,string path)
     {
         var content = (FrameworkElement)settings.Content;
-        var bounds = new System.Windows.Size(514,614);
+        var bounds = new System.Windows.Size(514,655);
         content.Measure(bounds);
         content.Arrange(new Rect(bounds));
         content.UpdateLayout();
@@ -667,7 +741,8 @@ internal static class Verification
         using (var painter = image.RenderOpen())
         {
             painter.DrawRectangle(settings.Background,null,new Rect(bounds));
-            painter.DrawRectangle(new VisualBrush(content),null,new Rect(bounds));
+            painter.DrawRectangle(new VisualBrush(content) { ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(bounds) },null,new Rect(bounds));
         }
         var bitmap = new RenderTargetBitmap((int)bounds.Width,(int)bounds.Height,96,96,PixelFormats.Pbgra32);
         bitmap.Render(image);

@@ -386,6 +386,9 @@ internal sealed class SettingsWindow : Window
     private readonly CheckBox waterEnabled = Toggle("喝水");
     private readonly CheckBox realCursor = Toggle("真抢鼠标");
     private readonly CheckBox startup = Toggle("开机自启动");
+    private readonly CheckBox autoUpdate = Toggle("自动更新");
+    private readonly TextBlock updateStatus = Ui.Text("",12,Ui.Muted);
+    private readonly Button updateButton;
     private readonly TextBox breakMinutes = Number();
     private readonly TextBox waterMinutes = Number();
     private readonly TextBox snooze = Number();
@@ -393,11 +396,11 @@ internal sealed class SettingsWindow : Window
     private readonly TextBlock status = Ui.Text("",12,Ui.Muted);
     private readonly Action<Preferences> save;
 
-    internal SettingsWindow(Preferences preferences, Artwork art, Action<Preferences> save, Action<Reminder,bool> preview)
+    internal SettingsWindow(Preferences preferences, Artwork art, Action<Preferences> save, Action<Reminder,bool> preview, Action update)
     {
         this.save = save;
-        Title = $"吱吱小歇 v{typeof(SettingsWindow).Assembly.GetName().Version?.ToString(2)}";
-        Width = 530; Height = 655; MinWidth = 445; MinHeight = 500;
+        Title = $"吱吱小歇 v{GitHubRelease.Current}";
+        Width = 530; Height = Math.Min(696,SystemParameters.WorkArea.Height); MinWidth = 445; MinHeight = 500;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("#F1F5FE");
         FontFamily = Ui.Font;
@@ -406,6 +409,7 @@ internal sealed class SettingsWindow : Window
         waterEnabled.IsChecked = preferences.WaterEnabled;
         realCursor.IsChecked = preferences.RealCursor;
         startup.IsChecked = preferences.StartWithWindows;
+        autoUpdate.IsChecked = preferences.AutoUpdate;
         breakMinutes.Text = preferences.BreakMinutes.ToString(CultureInfo.InvariantCulture);
         waterMinutes.Text = preferences.WaterMinutes.ToString(CultureInfo.InvariantCulture);
         snooze.Text = preferences.SnoozeMinutes.ToString(CultureInfo.InvariantCulture);
@@ -448,6 +452,18 @@ internal sealed class SettingsWindow : Window
         start.Children.Add(startupHint);
         AddCard(panel,start);
 
+        var updates = new DockPanel();
+        updateButton = Ui.Button("检查更新",update,height:34);
+        updateButton.Margin = new Thickness(10,0,0,0);
+        DockPanel.SetDock(updateButton,Dock.Right);
+        updates.Children.Add(updateButton);
+        var details = new StackPanel();
+        details.Children.Add(autoUpdate);
+        updateStatus.Margin = new Thickness(0,6,0,0);
+        details.Children.Add(updateStatus);
+        updates.Children.Add(details);
+        AddCard(panel,updates);
+
         var buttons = new WrapPanel();
         var breakPreview = Ui.Button("预览休息", () => preview(Reminder.Break,false));
         breakPreview.Margin = new Thickness(0,0,7,4);
@@ -463,6 +479,13 @@ internal sealed class SettingsWindow : Window
     }
 
     internal void Status(string text) => status.Text = text;
+    internal void UpdateState(string text, bool busy, bool ready)
+    {
+        updateStatus.Text = text;
+        updateButton.Content = ready ? "立即重启更新" : "检查更新";
+        updateButton.IsEnabled = !busy;
+        updateButton.Opacity = busy ? 0.55 : 1;
+    }
     internal void Message(string text, bool error)
     {
         feedback.Foreground = error ? Ui.Brush("#A63138") : Ui.Muted;
@@ -482,7 +505,8 @@ internal sealed class SettingsWindow : Window
         {
             BreakEnabled = breakEnabled.IsChecked == true, WaterEnabled = waterEnabled.IsChecked == true,
             BreakMinutes = breaks, WaterMinutes = water, SnoozeMinutes = snoozes,
-            RealCursor = realCursor.IsChecked == true, StartWithWindows = startup.IsChecked == true
+            RealCursor = realCursor.IsChecked == true, StartWithWindows = startup.IsChecked == true,
+            AutoUpdate = autoUpdate.IsChecked == true
         };
         if (!preferences.Valid) { Message("提醒 1–720 分钟，稍后提醒 1–120 分钟。",true); return; }
         save(preferences);
